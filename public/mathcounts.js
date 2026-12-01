@@ -126,20 +126,28 @@ async function mcPull() {
   const { data, error } = await sb.from('mc_progress').select('state').eq('user_id', uid).maybeSingle();
   if (error) { MC.sync = /mc_progress/.test(error.message || '') ? 'Saved in this browser only. (Cloud saving needs the mc_progress table from supabase/schema.sql.)' : 'Could not load your saved MathCounts progress.'; return }
   if (MCUID !== uid || !data || !data.state) return;
+  // Only answers, stats and history are merged in here. What is on screen (tab, problem, lesson) is never changed by a
+  // background sync: that would move the student without them asking. The saved position is used only when the
+  // section first opens (mcRestore, before the student has clicked anything).
   const before = JSON.stringify(MCS); MCS = mcMerge(MCS, data.state);
-  if (JSON.stringify(MCS) !== before) { try { localStorage.setItem(MCKEY(uid), JSON.stringify(MCS)) } catch (e) {} mcRestore(); mcRerender() }
+  if (JSON.stringify(MCS) !== before) { try { localStorage.setItem(MCKEY(uid), JSON.stringify(MCS)) } catch (e) {} if (route == 'mathcounts' && !(MC.q && MC.q.phase == 'solve') && !MC.L) mcRerender() }
 }
 // Called by cloud.js whenever the signed-in user is known or changes.
 window.onMcAuth = function () {
   const uid = window.vertexUser ? window.vertexUser.id : null;
   if (uid !== MCUID) {
-    MCUID = uid; MC.q = null; MC.L = null; MC.sync = '';
+    MCUID = uid; MC.q = null; MC.L = null; MC.sync = ''; MC.touched = false; MC.restored = null;
     MCS = uid ? mcFix(mcLoadLocal(uid)) : mcBlank();
-    if (uid) { mcData().then(() => { mcRestore(); mcPull().then(mcPush) }) }
+    // Resume where the student left off (this browser's copy, then the account's), unless they have already started clicking.
+    if (uid) mcData().then(() => { mcRestore(); return mcPull() }).then(() => { if (MCUID === uid) { mcRestore(); mcRerender(); mcPush() } });
   }
   mcRerender();
 };
-addEventListener('focus', () => { if (MCUID && route == 'mathcounts' && !(MC.q && MC.q.phase == 'solve')) mcPull() });
+// Coming back to the page refreshes stats from the account at most once a minute; it never changes the tab or problem.
+let mcPulled = 0;
+addEventListener('focus', () => { if (MCUID && route == 'mathcounts' && now() - mcPulled > 60000) { mcPulled = now(); mcPull() } });
+// Any click or key press in the section means the student has taken over: the saved position is not applied after that.
+['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, e => { if (route == 'mathcounts' && e.target.closest && e.target.closest('#main')) MC.touched = true }, true));
 addEventListener('pagehide', () => { if (MCUID) { MCS.live = mcLive(); try { localStorage.setItem(MCKEY(MCUID), JSON.stringify(MCS)) } catch (e) {} } });
 function mcRerender() { if (route != 'mathcounts') return; const ae = document.activeElement; if (ae && /TEXTAREA|INPUT/.test(ae.tagName) && ae.id != 'askq') return; render() }
 
@@ -178,7 +186,7 @@ function mcLive() {
     q: q ? { id: q.p.id, val: q.val || '', phase: q.phase, t: Math.round(clkEl(q.clk)), ok: q.ok, given: q.given, self: q.self, hi: q.hi || 0, retry: !!q.retry, paused: !!q.paused, note: q.note || '' } : null };
 }
 function mcRestore() {
-  const L = MCS.live; if (!L || !MCDB || MC.restored === L.at) return; MC.restored = L.at;
+  const L = MCS.live; if (!L || !MCDB || MC.touched || MC.restored === L.at) return; MC.restored = L.at;
   if (['overview', 'trainer', 'review', 'library'].includes(L.tab)) MC.tab = L.tab;
   if (L.f && typeof L.f == 'object') MC.f = Object.assign(MC.f, L.f);
   const o = L.q, p = o && MCBY[o.id];
@@ -201,6 +209,8 @@ function mcPick(p, retry) {
   MC.q = { p, val: '', phase: 'solve', clk: clkNew(), tt: mcTarget(p), hi: 0, retry: !!retry || mcCounted(p.id) };
   mcCoach(true); mcSave();
 }
+// The only way the section's tab changes: the student picks it. The choice is saved so a refresh comes back to it.
+function mcTab(k) { if (MC.tab == k && !MC.L) return; MC.L = null; MC.tab = k; MC.touched = true; if (k == 'trainer' && !MC.q) mcPick(); mcSave(); render(); scrollTo(0, 0) }
 function mcStart(id, retry) { MC.L = null; MC.tab = 'trainer'; mcPick(MCBY[id], retry); if (route == 'mathcounts') { render(); scrollTo(0, 0) } else location.hash = 'mathcounts' }
 
 /* ---------- AI helpers for MATHCOUNTS ---------- */
@@ -332,7 +342,7 @@ function overviewHTML() {
   const bar = (k, t) => `<div class="mt2"><div class="row"><span>${esc(k)}</span><span class="sp"></span><span class="mono">${Math.round(100 * t.c / t.n)}% of ${t.n}</span></div><div class="bar ${t.c / t.n >= .7 ? 'ok' : ''}"><i style="width:${100 * t.c / t.n}%"></i></div></div>`;
   return `<div class="g g4 mt"><div class="card"><div class="ov">Problems solved</div><div class="big">${s.n}</div></div><div class="card"><div class="ov">Accuracy</div><div class="big">${acc}%</div></div><div class="card"><div class="ov">Average time</div><div class="big">${s.tn ? mmss(s.tm / s.tn) : '–'}</div></div><div class="card"><div class="ov">Fast and correct</div><div class="big">${s.f}</div></div></div>
   <div class="g g2 mt"><div class="card"><h2>Keep training</h2><p class="t2">Your adaptive level is <b>${MCS.ad} of 5</b>. It goes up after fast correct answers and down after misses.</p>
-   <div class="row mt"><button class="btn pri" onclick="MC_.tab='trainer';if(!MC_.q)mcPick();render()">${MC.q ? 'Continue training' : 'Start training'}</button>${Object.values(MCS.rec).some(r => !r[0]) ? `<button class="btn" onclick="MC_.tab='review';render()">Review my mistakes</button>` : ''}</div>
+   <div class="row mt"><button class="btn pri" onclick="mcTab('trainer')">${MC.q ? 'Continue training' : 'Start training'}</button>${Object.values(MCS.rec).some(r => !r[0]) ? `<button class="btn" onclick="mcTab('review')">Review my mistakes</button>` : ''}</div>
    <h3 class="mt">Weekly accuracy</h3>${weeksHTML()}
    <h3 class="mt">Recent answers</h3>${recent.length ? `<table class="mc-hist"><tr><th>Problem</th><th>Result</th><th>Time</th><th></th></tr>${recent.map(h => { const p = MCBY[h.id]; return p ? `<tr><td>${esc(mcCite(p))}</td><td>${h.ok ? '<span class="chip o">Right</span>' : '<span class="chip r">Missed</span>'}${h.r ? ' <span class="t3">review</span>' : ''}</td><td class="mono">${mmss(h.s)}</td><td><button class="btn sm gh" onclick="mcStart('${p.id}',true)">Revisit</button></td></tr>` : '' }).join('')}</table>` : '<p class="t3">Nothing yet.</p>'}</div>
   <div class="card"><h3>Target times</h3><p class="t2" style="font-size:14px">They shrink 2% each time you answer correctly under target.</p>${[['Sprint, easy', 'Sprint', 1], ['Sprint, hard', 'Sprint', 5], ['Target, hard', 'Target', 5]].map(([n, r, d]) => `<div class="row mt2"><span style="width:110px">${n}</span><span class="sp"></span><span class="mono">${mmss(mcTarget({ round: r, d }))}</span></div>`).join('')}
@@ -664,7 +674,7 @@ function mcView() {
   if (MC.L) { mcCoach(); return lessonHTML() }
   if (MC.tab == 'trainer' && !MC.q && !MC.empty) mcPick();
   if (MC.tab == 'trainer') mcCoach();
-  const tabs = `<div class="tabs mc-tabs" role="tablist">${[['overview', 'Overview'], ['trainer', 'Trainer'], ['review', 'Review mistakes'], ['library', 'All problems']].map(([k, n]) => `<button role="tab" aria-selected="${MC.tab == k}" class="${MC.tab == k ? 'on' : ''}" onclick="MC_.tab='${k}';mcSave();render()">${n}</button>`).join('')}</div>`;
+  const tabs = `<div class="tabs mc-tabs" role="tablist">${[['overview', 'Overview'], ['trainer', 'Trainer'], ['review', 'Review mistakes'], ['library', 'All problems']].map(([k, n]) => `<button role="tab" aria-selected="${MC.tab == k}" class="${MC.tab == k ? 'on' : ''}" onclick="mcTab('${k}')">${n}</button>`).join('')}</div>`;
   const body = MC.tab == 'trainer' ? trainerHTML() : MC.tab == 'review' ? reviewHTML() : MC.tab == 'library' ? libraryHTML() : overviewHTML();
   return head + `<h1>MathCounts Trainer</h1>${tabs}<div class="mt">${body}</div>`;
 }
@@ -672,7 +682,7 @@ window.mcClock = () => route == 'mathcounts' && !MC.L && MC.tab == 'trainer' && 
 window.mcClocks = () => MC.q ? [MC.q] : [];
 views.mathcounts = mcView;
 // Handlers used from the page's markup.
-Object.assign(window, { MC_: MC, mcPick, mcStart, mcSubmit, mcSelf, mcOverride, mcHint, mcReset, mcLibUp, mcOpenLesson, mcCloseLesson, mcLStart, mcLPick, mcLCheck, mcLRetry, mcLReveal, mcLNext, mcLSubmit, mcHelp, mcPractice, mcPSubmit, mcPSelf, mcPNext,
+Object.assign(window, { MC_: MC, mcTab, mcPick, mcStart, mcSubmit, mcSelf, mcOverride, mcHint, mcReset, mcLibUp, mcOpenLesson, mcCloseLesson, mcLStart, mcLPick, mcLCheck, mcLRetry, mcLReveal, mcLNext, mcLSubmit, mcHelp, mcPractice, mcPSubmit, mcPSelf, mcPNext,
   _mcTest: { mcSame, mcMatch, mcNum, mcPrep } });
 if (location.hash == '#mathcounts') go();
 })();
