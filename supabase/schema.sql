@@ -124,3 +124,20 @@ create table if not exists public.lessons (
 );
 alter table public.lessons enable row level security;
 revoke all on public.lessons from anon, authenticated;
+
+-- MathCounts trainer: its own progress, kept apart from the AMC progress above.
+-- One row per user; state holds answered problems, stats and position (see public/mathcounts.js).
+create table if not exists public.mc_progress (
+  user_id    uuid primary key references auth.users (id) on delete cascade,
+  state      jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+alter table public.mc_progress enable row level security;
+drop policy if exists "own mc progress: read"   on public.mc_progress;
+drop policy if exists "own mc progress: insert" on public.mc_progress;
+drop policy if exists "own mc progress: update" on public.mc_progress;
+create policy "own mc progress: read"   on public.mc_progress for select to authenticated using (user_id = auth.uid());
+create policy "own mc progress: insert" on public.mc_progress for insert to authenticated with check (user_id = auth.uid());
+create policy "own mc progress: update" on public.mc_progress for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+grant select, insert, update on public.mc_progress to authenticated;
+revoke all on public.mc_progress from anon;

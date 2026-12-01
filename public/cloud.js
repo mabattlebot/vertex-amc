@@ -12,6 +12,8 @@
       <div class="card mt"><p class="t2">${window.supabase ? 'This copy of Vertex has no account service configured.' : 'The account service could not be loaded. Check your connection and reload the page.'}
       Your progress is still saved in this browser.</p></div>`;
     views.keys = views.profile;
+    window.vertexAuthKnown = true; window.vertexNoAccounts = true;
+    if (window.onMcAuth) onMcAuth();
     if (location.hash === '#profile' || location.hash === '#keys') go();
     return;
   }
@@ -116,11 +118,16 @@
     if (P.user && P.user.id !== was) adopt();
     // Tell the app (AI features need a signed-in user); after signing in from an AI prompt, go back there.
     window.vertexSignedIn = !!P.user;
+    window.vertexAuthKnown = true;
+    window.vertexUser = P.user ? { id: P.user.id } : null;
     if (window.onVertexAuth) onVertexAuth();
+    if (window.onMcAuth) onMcAuth();
     if (P.user && window.vertexReturn && route === 'profile') { const r = window.vertexReturn; window.vertexReturn = null; location.hash = r; }
   }
   // The AI server checks this token with Supabase on every request. getSession refreshes it when it is about to expire.
   window.vertexToken = async () => { const { data } = await sb.auth.getSession(); return data.session ? data.session.access_token : null; };
+  // The MathCounts section (mathcounts.js) keeps its own progress in its own table, through this client.
+  window.vertexSupabase = sb;
   sb.auth.onAuthStateChange((event, session) => {
     if (event === 'PASSWORD_RECOVERY') { P.recovery = true; location.hash = 'profile'; }
     P.ready = true;

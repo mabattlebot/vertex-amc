@@ -42,6 +42,8 @@ textarea,input[type=text],select{width:100%;font:inherit;color:var(--ink);backgr
 .tabs{display:flex;gap:8px;flex-wrap:wrap}.tabs button{font:500 13.5px var(--body);padding:8px 14px;border-radius:99px;border:1px solid var(--bd);background:var(--sf);color:var(--t2);cursor:pointer}.tabs button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .slow{border-top:4px solid var(--no)}.fast{border-top:4px solid var(--ok)}ol{margin:.4em 0;padding-left:1.3em}li{margin:.3em 0}
 @media (max-width:900px){.app{grid-template-columns:minmax(0,1fr)}.side{position:fixed;top:auto;bottom:0;left:0;right:0;height:auto;flex-direction:row;justify-content:space-around;padding:6px max(8px,env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) max(8px,env(safe-area-inset-left,0px));border-right:0;border-top:1px solid var(--bd);z-index:5}.logo{display:none}.side a{font-size:12px;padding:8px 6px;text-align:center}main{padding-block:20px 120px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}.g2,.g3,.g4,.two{grid-template-columns:minmax(0,1fr)}h1{font-size:25px}.ptext{font-size:17px}}
+/* phones: seven section links; let the bar scroll sideways instead of spilling off the screen */
+@media (max-width:520px){.side{justify-content:flex-start;overflow-x:auto;gap:1px;scrollbar-width:none}.side::-webkit-scrollbar{display:none}.side a{flex:none;padding:8px 3px;font-size:11.5px}}
 /* Problem lesson styles */
 .pl-progress{display:flex;gap:8px;margin-bottom:12px;align-items:center}.pl-dot{width:28px;height:6px;border-radius:9px;background:var(--sub)}.pl-dot.done{background:var(--ok)}.pl-dot.active{background:var(--br);box-shadow:0 0 0 2px var(--brs)}
 .pl-chat{max-height:420px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding:4px 2px;scroll-behavior:smooth}
@@ -70,7 +72,7 @@ details.sw>summary{cursor:pointer;font-weight:600;padding:8px 0}details.sw>summa
 @media (prefers-reduced-motion:no-preference){.pz.on>.pzb{transition:filter .15s}}
 </style>
 <div class="app"><nav class="side" aria-label="Sections"><div class="logo"><i>V</i>Vertex</div>
-<a href="#dashboard" data-r="dashboard">Dashboard</a><a href="#concepts" data-r="concepts">Learn</a><a href="#trainer" data-r="trainer">Trainer</a><a href="#lessons" data-r="lessons">Speed</a><a href="#library" data-r="library">Library</a><a href="#profile" data-r="profile" id="navProfile" class="pf-nav">Sign in</a></nav>
+<a href="#dashboard" data-r="dashboard">Dashboard</a><a href="#concepts" data-r="concepts">Learn</a><a href="#trainer" data-r="trainer">Trainer</a><a href="#lessons" data-r="lessons">Speed</a><a href="#library" data-r="library">Library</a><a href="#mathcounts" data-r="mathcounts" class="mc-nav">MathCounts</a><a href="#profile" data-r="profile" id="navProfile" class="pf-nav">Sign in</a></nav>
 <main id="main"></main></div>
 <script src="config.js"></script>
 <script>
@@ -3113,10 +3115,11 @@ const clkNew=()=>({acc:0,run:null});
 const clkEl=c=>c?(+c.acc||0)+(c.run?(Date.now()-c.run)/1000:0):0;
 function clkSet(c,on){if(!c)return;if(on&&!c.run)c.run=Date.now();else if(!on&&c.run){c.acc=clkEl(c);c.run=null}}
 let VIS=null;
-function visClock(){if((route=='concepts'||route=='trainer')&&Q&&Q.phase=='solve'&&Q.clk&&(route=='concepts'||Q.tr))return Q;
+function visClock(){if(route=='mathcounts')return window.mcClock?mcClock():null;
+ if((route=='concepts'||route=='trainer')&&Q&&Q.phase=='solve'&&Q.clk&&(route=='concepts'||Q.tr))return Q;
  if(route=='lessons'&&SV.tab=='guided'&&SL.clk&&((SL.phase=='solo'&&!SL.res)||(SL.phase=='real'&&!SL.rres)))return SL;
  if(route=='lessons'&&SV.tab=='drill'&&DR&&DR.clk&&DR.i<DR.q.length)return DR;return null}
-function syncClocks(){VIS=visClock();for(const h of [QS.concepts,QS.trainer,SL,DR])if(h&&h.clk)clkSet(h.clk,h===VIS&&!h.paused)}
+function syncClocks(){VIS=visClock();for(const h of [QS.concepts,QS.trainer,SL,DR,...(window.mcClocks?mcClocks():[])])if(h&&h.clk)clkSet(h.clk,h===VIS&&!h.paused)}
 function draw(){const e=$('#tm'),h=VIS;if(!e||!h)return;const el=clkEl(h.clk),tt=h.tt||0;e.textContent=mmss(el)+(tt?' / '+(h.tl||'target')+' '+mmss(tt):'');e.className='timer'+(tt&&el>tt?' over':tt&&el>tt*.8?' warn':'')+(h.paused?' paused':'')}
 setInterval(draw,500);
 function togglePause(){const h=VIS;if(!h)return;h.paused=!h.paused;render();save();const b=$(h.paused?'#pzgo':'#tmb');if(b)b.focus()}
@@ -3129,8 +3132,9 @@ const timeNote=(el,fast,tt)=>`<span class="mono">Your time ${mmss(el)} · target
 /* ---------- AI: Gemini through the site's own server when deployed; Claude inside claude.ai; otherwise built-in teaching only ---------- */
 let AI=null,AIname='',AISRV=null;const API=String(window.VERTEX_API||'').replace(/[/]+$/,'');
 // The site's AI server requires a signed-in account (checked on the server). cloud.js provides vertexToken() and calls onVertexAuth().
-const serverAI=async input=>{const t=window.vertexToken?await vertexToken():null;if(!t)throw{code:'signin'};
- const r=await fetch(API+'/api/ai',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+t},body:JSON.stringify({input})});const j=await r.json().catch(()=>({}));
+// opt.mc: a MathCounts problem id; the server then shows the AI that problem's original image as well.
+const serverAI=async(input,opt)=>{const t=window.vertexToken?await vertexToken():null;if(!t)throw{code:'signin'};
+ const r=await fetch(API+'/api/ai',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+t},body:JSON.stringify(opt&&opt.mc?{input,mc:opt.mc}:{input})});const j=await r.json().catch(()=>({}));
  if(r.status==401)throw{code:'signin',message:j.error};if(!r.ok)throw{code:r.status==429?'rate_limited':'error',message:j.error};return{text:j.text}};
 const aiNeedsSignIn=()=>!!(AISRV&&AISRV.ai&&AISRV.auth&&!window.vertexSignedIn);
 function aiRefresh(){if(AISRV&&AISRV.ai){if(aiNeedsSignIn()){AI=null;AIname=''}else{AI=serverAI;AIname=AISRV.provider=='groq'?'Groq':'Gemini'}}}
@@ -3238,7 +3242,8 @@ let CO={mode:'',chat:[],turns:[],reveal:false,ctx:'',quick:[]};
 function setCoach(mode){CO={mode,chat:[],turns:[],reveal:false,ctx:'',quick:[],q:mode=='problem'?Q:null};setCoachCtx()}
 // The tutor belongs to the question on screen: a question restored after a refresh or another page gets its own tutor; the same question keeps its chat.
 function coachFor(q){if(!q||(CO.mode=='problem'&&CO.q===q))return;setCoach('problem');CO.reveal=q.phase!='solve';setCoachCtx()}
-function setCoachCtx(){const c=S.cm.cur&&CON[S.cm.cur];
+function setCoachCtx(){if(/^mc/.test(CO.mode||'')){if(window.mcCoachCtx)mcCoachCtx();return} // MathCounts sets its own (mathcounts.js)
+ const c=S.cm.cur&&CON[S.cm.cur];
  if(CO.mode=='lesson'&&c){CO.ctx=`The student is in a lesson on "${c.name}". Key ideas: ${c.ideas.map(i=>i.t+': '+i.h).join(' | ')}. Worked example: ${c.ex.q}`;CO.quick=['Explain this idea a different way','Show me another worked example','Ask me a quick check question']}
  else if(CO.mode=='problem'&&Q){CO.ctx=probFacts(Q.p)+(CO.reveal?`\n${ansOf(Q.p)!=null?'Correct answer: ('+L5[ansOf(Q.p)]+'). ':''}${Q.p.sol?'Solution outline: '+Q.p.sol:''}\nThe student chose (${L5[Q.sel]}).`:'');CO.quick=CO.reveal?['Explain the solution step by step','Why is my answer wrong?','Teach me the idea behind this']:['Give me a hint','What kind of problem is this?','Check my first step']}
  else if(CO.mode=='problLesson'&&PL.p&&PL.phase=='practice'&&PL.prac&&PL.prac.items&&PL.prac.items[PL.prac.i]){const pr=PL.prac,it=pr.items[pr.i],q=pQ(it),a=pAns(it),done=pr.ph=='feedback';
@@ -3247,7 +3252,7 @@ function setCoachCtx(){const c=S.cm.cur&&CON[S.cm.cur];
   CO.quick=done?['Explain the solution step by step','Why is my answer wrong?','How is this the same as the lesson problem?']:['Give me a hint','How is this the same as the lesson problem?','Check my first step']}
  else if(CO.mode=='problLesson'&&PL.p){CO.ctx=`Teaching this specific problem: ${probFacts(PL.p)}${ansOf(PL.p)!=null?'\nCorrect answer: ('+L5[ansOf(PL.p)]+').':''}${PL.p.sol?'\nSolution: '+PL.p.sol:''}`;CO.quick=['Explain that step again differently','Why does this method work?','What would go wrong if I used a different approach?']}
  else{CO.ctx='';CO.quick=['How do I get faster at AMC problems?']}}
-const sysPrompt=()=>`You are Vertex's math tutor for students preparing for the AMC 10/12. Teach, do not just hand out problems: explain the idea in plain words, show one short worked step or example, then ask ONE quick question to check understanding and wait. If the student is wrong, name the specific misconception and correct it. Keep each reply under 130 words. ${STYLE}\n${CO.ctx}\n${CO.mode=='problem'&&!CO.reveal?'The student has NOT submitted an answer yet: give hints and guiding questions only. Never state the final answer or which choice is correct.':''}`;
+const sysPrompt=()=>CO.sys?CO.sys():`You are Vertex's math tutor for students preparing for the AMC 10/12. Teach, do not just hand out problems: explain the idea in plain words, show one short worked step or example, then ask ONE quick question to check understanding and wait. If the student is wrong, name the specific misconception and correct it. Keep each reply under 130 words. ${STYLE}\n${CO.ctx}\n${CO.mode=='problem'&&!CO.reveal?'The student has NOT submitted an answer yet: give hints and guiding questions only. Never state the final answer or which choice is correct.':''}`;
 /* The chat keeps a fixed height and the whole conversation scrolls inside it; every message keeps its natural size. */
 function coachHTML(){const n=CO.chat.length;
  return `<div class="co-h"><h3>Tutor</h3><span class="sp"></span>${AI||n?`<button class="btn sm gh" id="coclear" onclick="clearChat()" ${n?'':'disabled'} title="Start a new conversation with the tutor">Clear chat</button>`:''}</div>${AI?`<p class="mono">Live AI tutor (${AIname})</p>`:aiNeedsSignIn()?aiGate():'<p class="mono">AI tutor is not connected here. Lessons, checks and solutions still work.</p>'}`+
@@ -3262,7 +3267,7 @@ function clearChat(){CO.chat=[];CO.turns=[];CO.gen=(CO.gen||0)+1;CO.busy=false;r
 async function ask(q){if(!AI||CO.busy)return;const inp=$('#askq');q=(q||(inp&&inp.value)||'').trim();if(!q)return;if(inp&&!arguments[0])inp.value='';
  const co=CO,gen=co.gen||0,live=()=>CO===co&&(co.gen||0)===gen; // a cleared chat or a new problem drops a late answer
  co.chat.push(['me',q],['bot','Thinking…']);co.busy=true;renderCoach();let text;
- try{const r=await AI([{role:'user',content:sysPrompt()},{role:'assistant',content:'Understood.'},...co.turns,{role:'user',content:q}]);text=r.text;if(live())co.turns.push({role:'user',content:q},{role:'assistant',content:r.text})}catch(e){text=aiErr(e)}
+ try{const r=await AI([{role:'user',content:sysPrompt()},{role:'assistant',content:'Understood.'},...co.turns,{role:'user',content:q}],co.mc?{mc:co.mc}:undefined);text=r.text;if(live())co.turns.push({role:'user',content:q},{role:'assistant',content:r.text})}catch(e){text=aiErr(e)}
  if(!live())return;co.chat[co.chat.length-1]=['bot',text];co.busy=false;renderCoach()}
 /* ---------- Problem-specific interactive lesson (structured, non-chat mode) ---------- */
 /*
@@ -3866,4 +3871,5 @@ addEventListener('hashchange',go);go();
 </script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js" crossorigin="anonymous"></script>
 <script src="cloud.js"></script>
+<script src="mathcounts.js"></script>
 </body></html>
