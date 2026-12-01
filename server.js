@@ -53,9 +53,14 @@ let geminiKind=null;
 async function gemini(input,img){
  // A busy or briefly rate-limited model (429, 500, 503) often answers a second later: retry once before giving up.
  if(geminiKind){try{return await geminiCall(input,geminiKind,img)}catch(e){if(![429,500,503].includes(e.status))throw e;await sleep(2500);return geminiCall(input,geminiKind,img)}}
- const order=KEY.startsWith('AQ.')&&!process.env.GEMINI_BASE_URL?['express','studio']:['studio'];let first;
- for(const kind of order){try{const t=await geminiCall(input,kind,img);geminiKind=kind;return t}catch(e){first=first||e;if(e.status&&e.status<500&&e.status!=429)continue;throw e}}
- throw first}
+ const order=KEY.startsWith('AQ.')&&!process.env.GEMINI_BASE_URL?['express','studio']:['studio'];const errs=[];
+ for(const kind of order){try{const t=await geminiCall(input,kind,img);geminiKind=kind;return t}catch(e){errs.push(e);if(e.status&&e.status<500&&e.status!=429)continue;throw e}}
+ // Every endpoint refused the key: report each one's answer (they usually differ, and the second one is often the useful one).
+ if(errs.length<2)throw errs[0];
+ const e=new Error(errs.map((x,i)=>(order[i]=='express'?'Vertex AI endpoint: ':'AI Studio endpoint: ')+x.message).join(' | '));e.status=errs[errs.length-1].status;throw e}
+// Which kind of key is set, for the check below (never the key itself).
+const keyKind=k=>!k?'none':k.startsWith('AQ.')?'Vertex AI express key (starts with AQ.)':k.startsWith('AIza')?'Google AI Studio key (starts with AIza)':'unrecognised key format';
+const STARTED=new Date().toISOString();
 // Groq's API is OpenAI-compatible: POST {model, messages} with a Bearer token.
 // If the configured model is retired or not enabled for this account, pick an available chat model automatically.
 const GPREF=['llama-3.3-70b-versatile','openai/gpt-oss-120b','meta-llama/llama-4-maverick-17b-128e-instruct','meta-llama/llama-4-scout-17b-16e-instruct','openai/gpt-oss-20b','llama-3.1-8b-instant'];
@@ -83,8 +88,8 @@ async function askAI(input,img){
 let lastCheck=null;
 async function aiCheck(){
  if(lastCheck&&Date.now()-lastCheck.at<60000)return lastCheck.res;
- const one=async(name,fn)=>{const t0=Date.now();try{const t=await fn('Reply with the single word OK.');return{ok:true,ms:Date.now()-t0,reply:String(t).trim().slice(0,20)}}catch(e){return{ok:false,ms:Date.now()-t0,status:e.status||null,error:String(e.message||e).slice(0,300)}}};
- const res={checked:new Date().toISOString(),gemini:KEY?await one('gemini',gemini):'not configured',groq:GKEY?await one('groq',groq):'not configured'};
+ const one=async(name,fn)=>{const t0=Date.now();try{const t=await fn('Reply with the single word OK.');return{ok:true,ms:Date.now()-t0,reply:String(t).trim().slice(0,20)}}catch(e){return{ok:false,ms:Date.now()-t0,status:e.status||null,error:String(e.message||e).slice(0,700)}}};
+ const res={checked:new Date().toISOString(),serverStarted:STARTED,geminiKey:keyKind(KEY),geminiModel:MODEL,gemini:KEY?await one('gemini',gemini):'not configured',groq:GKEY?await one('groq',groq):'not configured'};
  lastCheck={at:Date.now(),res};return res}
 // Sign-in check shared by the AI endpoints. Returns the user (or {} when sign-in is off), or null after sending the error.
 async function gate(req,res){
