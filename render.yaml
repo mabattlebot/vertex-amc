@@ -9,7 +9,7 @@ services:
       - key: GEMINI_API_KEY
         sync: false        # you paste the key in Render's dashboard; it is never stored in this repo
       - key: GEMINI_MODEL
-        value: gemini-2.5-flash
+        value: gemini-3.8-flash
       - key: GROQ_API_KEY
         sync: false        # optional backup; used only if GEMINI_API_KEY is missing or a Gemini call fails
       - key: GROQ_MODEL
