@@ -36,14 +36,23 @@ const redact=(s,k)=>k?String(s).split(k).join('[key]'):String(s);
 async function geminiCall(input,kind,img){
  const url=kind=='express'?`${EXPRESS}/models/${MODEL}:generateContent?key=${encodeURIComponent(KEY)}`:`${BASE}/models/${MODEL}:generateContent`;
  const headers={'Content-Type':'application/json'};if(kind!='express')headers['x-goog-api-key']=KEY;
- const r=await fetch(url,{method:'POST',headers,body:JSON.stringify({contents:toContents(input,img),generationConfig:{temperature:0.4}})});
+ const r=await fetch(url,{method:'POST',headers,signal:AbortSignal.timeout(GEMINI_MS),body:JSON.stringify({contents:toContents(input,img),generationConfig:{temperature:0.4}})}).catch(timedOut('Gemini'));
  const j=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(redact((j.error&&j.error.message)||('Gemini error '+r.status),KEY));e.status=r.status;throw e}
- return(j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts||[]).map(p=>p.text||'').join('')}
+ const c=j.candidates&&j.candidates[0],t=(c&&c.content&&c.content.parts||[]).map(p=>p.text||'').join('');
+ // An empty answer (blocked, or cut off before any text) counts as a failure, so the backup AI gets a chance.
+ if(!t.trim()){const e=new Error('Gemini returned no text'+(c&&c.finishReason?' ('+c.finishReason+')':(j.promptFeedback&&j.promptFeedback.blockReason?' ('+j.promptFeedback.blockReason+')':'')));e.status=502;throw e}
+ return t}
+// The site's host (Render, behind Cloudflare) drops any request that runs past 100 seconds, so each AI call has a time
+// limit that leaves room for the backup AI. A timed-out call fails like any other error.
+const GEMINI_MS=+process.env.GEMINI_TIMEOUT_MS||55000,GROQ_MS=+process.env.GROQ_TIMEOUT_MS||35000;
+const timedOut=who=>e=>{const x=new Error(e&&(e.name=='TimeoutError'||e.name=='AbortError')?who+' took too long to answer':who+' could not be reached ('+(e&&e.message||e)+')');x.status=504;throw x};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 // AQ. keys normally belong to Vertex AI (aiplatform). If that endpoint refuses the key (API disabled, wrong
 // project type, permission), try the AI Studio endpoint before giving up, and remember whichever one worked.
 let geminiKind=null;
 async function gemini(input,img){
- if(geminiKind)return geminiCall(input,geminiKind,img);
+ // A busy or briefly rate-limited model (429, 500, 503) often answers a second later: retry once before giving up.
+ if(geminiKind){try{return await geminiCall(input,geminiKind,img)}catch(e){if(![429,500,503].includes(e.status))throw e;await sleep(2500);return geminiCall(input,geminiKind,img)}}
  const order=KEY.startsWith('AQ.')&&!process.env.GEMINI_BASE_URL?['express','studio']:['studio'];let first;
  for(const kind of order){try{const t=await geminiCall(input,kind,img);geminiKind=kind;return t}catch(e){first=first||e;if(e.status&&e.status<500&&e.status!=429)continue;throw e}}
  throw first}
@@ -52,7 +61,7 @@ async function gemini(input,img){
 const GPREF=['llama-3.3-70b-versatile','openai/gpt-oss-120b','meta-llama/llama-4-maverick-17b-128e-instruct','meta-llama/llama-4-scout-17b-16e-instruct','openai/gpt-oss-20b','llama-3.1-8b-instant'];
 let groqModel=GMODEL;
 async function groqCall(input,model){
- const r=await fetch(`${GBASE}/chat/completions`,{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${GKEY}`},body:JSON.stringify({model,messages:toMessages(input),temperature:0.4})});
+ const r=await fetch(`${GBASE}/chat/completions`,{method:'POST',signal:AbortSignal.timeout(GROQ_MS),headers:{'Content-Type':'application/json',Authorization:`Bearer ${GKEY}`},body:JSON.stringify({model,messages:toMessages(input),temperature:0.4})}).catch(timedOut('Groq'));
  const j=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(redact((j.error&&j.error.message)||('Groq error '+r.status),GKEY));e.status=r.status;e.code=j.error&&j.error.code;throw e}
  return(j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||''}
 async function groqModels(){const r=await fetch(`${GBASE}/models`,{headers:{Authorization:`Bearer ${GKEY}`}});const j=await r.json().catch(()=>({}));
@@ -69,6 +78,14 @@ async function askAI(input,img){
  if(KEY){try{return await gemini(input,img)}catch(e){console.error('Gemini failed:',e.message);if(!GKEY)throw e;try{return await groq(input)}catch(e2){console.error('Groq failed:',e2.message);throw new Error(`Primary AI (Gemini) failed: ${e.message}. Backup AI (Groq) also failed: ${e2.message}`)}}}
  if(GKEY)return await groq(input);
  throw new Error('No AI key is set on the server.')}
+// /api/health?check=1: asks each configured AI for one word and reports whether it answered (and the error if not).
+// Results are reused for a minute, so the check cannot be used to run up the AI bill.
+let lastCheck=null;
+async function aiCheck(){
+ if(lastCheck&&Date.now()-lastCheck.at<60000)return lastCheck.res;
+ const one=async(name,fn)=>{const t0=Date.now();try{const t=await fn('Reply with the single word OK.');return{ok:true,ms:Date.now()-t0,reply:String(t).trim().slice(0,20)}}catch(e){return{ok:false,ms:Date.now()-t0,status:e.status||null,error:String(e.message||e).slice(0,300)}}};
+ const res={checked:new Date().toISOString(),gemini:KEY?await one('gemini',gemini):'not configured',groq:GKEY?await one('groq',groq):'not configured'};
+ lastCheck={at:Date.now(),res};return res}
 // Sign-in check shared by the AI endpoints. Returns the user (or {} when sign-in is off), or null after sending the error.
 async function gate(req,res){
  if(!KEY&&!GKEY){send(res,503,{error:'Neither GEMINI_API_KEY nor GROQ_API_KEY is set on the server.'});return null}
@@ -83,6 +100,7 @@ const LESSONS=require('./lessons.js')({askAI,dataDir:DATA,sbUrl:SB_URL,sbKey:SB_
 http.createServer(async(req,res)=>{const url=req.url.split('?')[0];
  if(url.startsWith('/api/')){const o=req.headers.origin;if(o&&ORIGINS.includes(o)){res.setHeader('Access-Control-Allow-Origin',o);res.setHeader('Vary','Origin');res.setHeader('Access-Control-Allow-Methods','GET, POST, OPTIONS');res.setHeader('Access-Control-Allow-Headers','Content-Type, Authorization')}
   if(req.method=='OPTIONS'){res.writeHead(204);return res.end()}}
+ if(url=='/api/health'&&/[?&]check=1/.test(req.url))return send(res,200,await aiCheck());
  if(url=='/api/health')return send(res,200,{ai:!!(KEY||GKEY),provider:KEY?'gemini':(GKEY?'groq':null),backup:!!(KEY&&GKEY),model:KEY?MODEL:(GKEY?groqModel:null),auth:AUTH_REQUIRED});
  if(url=='/api/ai'&&req.method=='POST'){const who=await gate(req,res);if(!who)return;const b=await readJson(req,res,200000);if(!b)return;
   // b.mc: a MathCounts problem id whose original image goes to the AI with the prompt.

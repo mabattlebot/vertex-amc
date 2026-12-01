@@ -3134,8 +3134,12 @@ let AI=null,AIname='',AISRV=null;const API=String(window.VERTEX_API||'').replace
 // The site's AI server requires a signed-in account (checked on the server). cloud.js provides vertexToken() and calls onVertexAuth().
 // opt.mc: a MathCounts problem id; the server then shows the AI that problem's original image as well.
 const serverAI=async(input,opt)=>{const t=window.vertexToken?await vertexToken():null;if(!t)throw{code:'signin'};
- const r=await fetch(API+'/api/ai',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+t},body:JSON.stringify(opt&&opt.mc?{input,mc:opt.mc}:{input})});const j=await r.json().catch(()=>({}));
- if(r.status==401)throw{code:'signin',message:j.error};if(!r.ok)throw{code:r.status==429?'rate_limited':'error',message:j.error};return{text:j.text}};
+ let r;try{r=await fetch(API+'/api/ai',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+t},body:JSON.stringify(opt&&opt.mc?{input,mc:opt.mc}:{input})})}
+ catch(e){throw{code:'error',message:'network: the connection to the AI server dropped'}}
+ const j=await r.json().catch(()=>null)||{}; // the host's own error pages (timeouts, restarts) are not JSON
+ if(r.status==401)throw{code:'signin',message:j.error};
+ if(!r.ok)throw{code:r.status==429?'rate_limited':'error',status:r.status,message:j.error||(r.status>=502?'the AI server timed out or is restarting (HTTP '+r.status+')':'HTTP '+r.status)};
+ return{text:j.text}};
 const aiNeedsSignIn=()=>!!(AISRV&&AISRV.ai&&AISRV.auth&&!window.vertexSignedIn);
 function aiRefresh(){if(AISRV&&AISRV.ai){if(aiNeedsSignIn()){AI=null;AIname=''}else{AI=serverAI;AIname=AISRV.provider=='groq'?'Groq':'Gemini'}}}
 window.onVertexAuth=()=>{aiRefresh();if(route=='probLesson'&&PL&&PL.needSignIn&&!aiNeedsSignIn())return openProbLesson(PL.p.id);const ae=document.activeElement;if(!(ae&&/TEXTAREA|INPUT/.test(ae.tagName)))render()};
@@ -3145,7 +3149,14 @@ const aiGate=small=>small?`<p class="t2 mt2"><a href="#profile" onclick="event.p
 (async()=>{try{const r=await fetch(API+'/api/health');const h=await r.json();if(h&&h.ai){AISRV=h;aiRefresh()}}catch(e){}
  if(!AISRV){try{const f=window.claude&&claude.use?await claude.use('sample'):null;if(f){AI=input=>f(input,{cache:false});AIname='Claude'}}catch(e){}}
  const ae=document.activeElement;if((AI||AISRV)&&!(ae&&/TEXTAREA|INPUT/.test(ae.tagName)))render()})();
-const aiErr=e=>e&&e.code=='signin'?'Sign in to use the AI tutor.':e&&e.code=='not_granted'?'AI help was not allowed on this page.':e&&e.code=='rate_limited'?'Too many AI requests at once. Wait a few seconds and try again.':'The AI tutor could not be reached just now.';
+// Why an AI request failed, in words a student can act on (the server passes on the AI provider's own error).
+const aiWhy=m=>{m=String(m||'');
+ if(/quota|rate.?limit|resource.?exhausted|too many requests|tokens per (minute|day)|requests per (minute|day)|exceeded|\b429\b/i.test(m))return 'the AI service has reached its usage limit for now. Wait a minute, then try again';
+ if(/took too long|timed out|timeout|\b50[24]\b|\b524\b/i.test(m))return 'the AI took too long to answer. Try again';
+ if(/restarting|overloaded|unavailable|\b50[03]\b/i.test(m))return 'the AI service is busy or starting up. Try again in a moment';
+ if(/^network/i.test(m))return 'the connection to the AI server dropped. Check your internet connection and try again';
+ return m.replace(/\s+/g,' ').slice(0,180)};
+const aiErr=e=>e&&e.code=='signin'?'Sign in to use the AI tutor.':e&&e.code=='not_granted'?'AI help was not allowed on this page.':e&&e.code=='rate_limited'?'Too many AI requests at once. Wait a few seconds and try again.':e&&e.message?'The AI tutor could not answer just now: '+aiWhy(e.message)+'.':'The AI tutor could not be reached just now.';
 const STYLE='Write every piece of math in LaTeX: $...$ inline and $$...$$ on its own line. Write currency as \\$5. No Markdown headings or tables.';
 /* ---------- problems (transcribed from the teacher\'s own AMC screenshots) ---------- */
 const cite=p=>`${p.year} ${p.contest} · Problem ${p.number}`,L5='ABCDE';
@@ -3587,7 +3598,12 @@ function varIssue(v,p,ans,kept){
   if(kAns&&words>=.6)return 'had the same answer and setup as another problem in the set'}
  return ''}
 
-function varPrompt(p,ans,made,why){const nums=keyNums(p.text||p.o);return `You are an expert AMC 10 problem writer. A student just learned how to solve the ORIGINAL problem below. Write 8 NEW practice problems that need the same mathematical idea and the same problem-solving method, but are genuinely new problems: new numbers, new quantities and a new answer that the student has to work out again.
+const VAR_KINDS=['Same kind of setup, all numbers new (2 problems, with clearly different numbers from each other).',
+ 'A new scenario or context with new numbers (2 problems).',
+ 'A twist that keeps the method: ask for a different unknown in the same relationship, or give what was asked and ask for what was given (2 problems).',
+ 'A change of scale: noticeably larger or smaller quantities, or one more or one fewer object, group or step, when the method still applies the same way (2 problems).'];
+// part 0 asks for kinds 1-2, part 1 for kinds 3-4: two requests of 4 problems that run side by side.
+function varPrompt(p,ans,made,why,part){const nums=keyNums(p.text||p.o),kinds=VAR_KINDS.slice(part*2,part*2+2);return `You are an expert AMC 10 problem writer. A student just learned how to solve the ORIGINAL problem below. Write 4 NEW practice problems that need the same mathematical idea and the same problem-solving method, but are genuinely new problems: new numbers, new quantities and a new answer that the student has to work out again.
 
 ORIGINAL (${cite(p)}, difficulty ${p.d} of 5)
 ${probFacts(p)}
@@ -3603,11 +3619,8 @@ What MUST change in every new problem:
 What must stay:
 - The same mathematical concept and the same core method: a student who understood the original solution can solve each one with no new idea, trick or formula, and the difficulty stays about the same.
 
-Make the 8 problems different from each other, not one problem with small edits. Use a mix of these kinds of change (each still solved by the same method):
-1. Same kind of setup, all numbers new (2 problems, with clearly different numbers from each other).
-2. A new scenario or context with new numbers (2 problems).
-3. A twist that keeps the method: ask for a different unknown in the same relationship, or give what was asked and ask for what was given (2 problems).
-4. A change of scale: noticeably larger or smaller quantities, or one more or one fewer object, group or step, when the method still applies the same way (2 problems).
+Make the 4 problems different from each other, not one problem with small edits. Use these kinds of change (each still solved by the same method):
+${kinds.map((k,i)=>(i+1)+'. '+k).join('\n')}
 No two problems may use the same set of numbers, and their answers should differ.
 
 For every problem:
@@ -3628,6 +3641,7 @@ function cleanVariant(v){if(!v||typeof v.text!='string'||!v.text.trim()||!Array.
 // A separate call solves each new problem without seeing the intended answer, and says whether it is well-posed.
 // Returns true where it gets the same answer and finds nothing wrong.
 async function checkVariants(list){
+ if(list.length>4){const parts=[];for(let i=0;i<list.length;i+=4)parts.push(list.slice(i,i+4));return(await Promise.all(parts.map(checkVariants))).flat()}
  const r=await AI(`Solve each multiple-choice problem below carefully and independently. Work each one out step by step before choosing; do not guess.
 Then check each problem itself: it must be consistent (no contradictory or impossible numbers), give enough information, and have exactly one correct choice. If something is wrong, mark it "valid": false.
 
@@ -3641,17 +3655,19 @@ After your work, finish with ONE JSON object on its own line, one entry per prob
 async function makeVariants(p,fresh){
  if(!fresh){const c=lsGet(varKey(p.id));if(c&&Array.isArray(c.items)&&c.items.length)return{items:c.items,method:c.method,src:'ai'}}
  const ans=ansOf(p);if(ans==null)throw new Error('This problem has no answer key yet, so new versions of it cannot be checked.');
- const kept=[],seen=new Set(),why=[];let method='',tried=0,copies=0;
- for(let round=0;round<3&&kept.length<5;round++){
-  let j;try{j=aiJSON((await AI(varPrompt(p,ans,kept,why))).text)}catch(e){if(e&&e.code)throw e;continue}
-  method=method||String(j.method||'').trim();
+ const kept=[],seen=new Set(),why=[];let method='',tried=0,copies=0,fail=null;
+ for(let round=0;round<2&&kept.length<5;round++){
+  const got=await Promise.all([0,1].map(part=>AI(varPrompt(p,ans,kept,why,part)).then(r=>aiJSON(r.text),e=>{fail=e;return null})));
+  const probs=[];for(const j of got)if(j){method=method||String(j.method||'').trim();if(Array.isArray(j.problems))probs.push(...j.problems)}
   // Too close to the original or to each other: rejected before the answer check, and never shown.
   const cand=[];
-  for(const x of (Array.isArray(j.problems)?j.problems:[]).map(cleanVariant)){if(!x||seen.has(x.text))continue;seen.add(x.text);
+  for(const x of probs.map(cleanVariant)){if(!x||seen.has(x.text))continue;seen.add(x.text);
    const w=varIssue(x,p,ans,kept.concat(cand));if(w){why.push(w);copies++;continue}cand.push(x)}
   if(!cand.length)continue;
-  tried+=cand.length;const ok=await checkVariants(cand);
+  let ok;try{ok=await checkVariants(cand)}catch(e){fail=e;continue}
+  tried+=cand.length;
   cand.forEach((x,i)=>{if(!ok[i]){why.push('had an answer that did not check out or were not well-posed');return}if(kept.length<5&&!varIssue(x,p,ans,kept))kept.push(x)})} // a rejected problem never comes back
+ if(!kept.length&&fail&&fail.code)throw fail; // the AI itself failed: say why
  if(!kept.length)throw new Error(tried?'None of the new problems passed the answer check. Try again for a fresh set.':copies?'The AI kept writing problems too close to the original. Try again.':'The AI could not write practice problems just now. Try again.');
  lsSet(varKey(p.id),{items:kept,method,at:Date.now()});
  return{items:kept,method,src:'ai'}}
