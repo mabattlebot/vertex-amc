@@ -33,14 +33,15 @@ const toMessages=input=>(typeof input=='string'?[{role:'user',content:input}]:in
 const EXPRESS=process.env.GEMINI_EXPRESS_BASE||'https://aiplatform.googleapis.com/v1/publishers/google';
 const redact=(s,k)=>k?String(s).split(k).join('[key]'):String(s);
 // One Gemini call against one endpoint. kind: 'express' (aiplatform, ?key=) or 'studio' (generativelanguage, x-goog-api-key).
-async function geminiCall(input,kind,img){
- const url=kind=='express'?`${EXPRESS}/models/${geminiModel}:generateContent?key=${encodeURIComponent(KEY)}`:`${BASE}/models/${geminiModel}:generateContent`;
+async function geminiCall(input,kind,img,model,ms){
+ model=model||geminiModel;
+ const url=kind=='express'?`${EXPRESS}/models/${model}:generateContent?key=${encodeURIComponent(KEY)}`:`${BASE}/models/${model}:generateContent`;
  const headers={'Content-Type':'application/json'};if(kind!='express')headers['x-goog-api-key']=KEY;
- const r=await fetch(url,{method:'POST',headers,signal:AbortSignal.timeout(GEMINI_MS),body:JSON.stringify({contents:toContents(input,img),generationConfig:{temperature:0.4}})}).catch(timedOut('Gemini'));
+ const r=await fetch(url,{method:'POST',headers,signal:AbortSignal.timeout(ms||GEMINI_MS),body:JSON.stringify({contents:toContents(input,img),generationConfig:{temperature:0.4}})}).catch(timedOut('Gemini'));
  const j=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(redact((j.error&&j.error.message)||('Gemini error '+r.status),KEY));e.status=r.status;
   // Google retires models ("models/X is no longer available ... use models/Y"): switch to the model it names and try again once.
   const m=/no longer available[\s\S]*?use models\/([A-Za-z0-9._-]+)/i.exec(e.message);
-  if(m&&m[1]!==geminiModel&&!retired.has(m[1])){retired.add(geminiModel);console.warn(`Gemini model ${geminiModel} is retired; switching to ${m[1]}. Set GEMINI_MODEL=${m[1]} to make this permanent.`);geminiModel=m[1];return geminiCall(input,kind,img)}
+  if(m&&model===geminiModel&&m[1]!==geminiModel&&!retired.has(m[1])){retired.add(geminiModel);console.warn(`Gemini model ${geminiModel} is retired; switching to ${m[1]}. Set GEMINI_MODEL=${m[1]} to make this permanent.`);geminiModel=m[1];return geminiCall(input,kind,img,null,ms)}
   throw e}
  const c=j.candidates&&j.candidates[0],t=(c&&c.content&&c.content.parts||[]).map(p=>p.text||'').join('');
  // An empty answer (blocked, or cut off before any text) counts as a failure, so the backup AI gets a chance.
@@ -48,20 +49,46 @@ async function geminiCall(input,kind,img){
  return t}
 // The site's host (Render, behind Cloudflare) drops any request that runs past 100 seconds, so each AI call has a time
 // limit that leaves room for the backup AI. A timed-out call fails like any other error.
-const GEMINI_MS=+process.env.GEMINI_TIMEOUT_MS||55000,GROQ_MS=+process.env.GROQ_TIMEOUT_MS||35000;
+const GEMINI_MS=+process.env.GEMINI_TIMEOUT_MS||45000,GROQ_MS=+process.env.GROQ_TIMEOUT_MS||30000,REQUEST_MS=90000;
 const timedOut=who=>e=>{const x=new Error(e&&(e.name=='TimeoutError'||e.name=='AbortError')?who+' took too long to answer':who+' could not be reached ('+(e&&e.message||e)+')');x.status=504;throw x};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 // AQ. keys normally belong to Vertex AI (aiplatform). If that endpoint refuses the key (API disabled, wrong
 // project type, permission), try the AI Studio endpoint before giving up, and remember whichever one worked.
 let geminiKind=null,geminiModel=MODEL;const retired=new Set();
-async function gemini(input,img){
- // A busy or briefly rate-limited model (429, 500, 503) often answers a second later: retry once before giving up.
- if(geminiKind){try{return await geminiCall(input,geminiKind,img)}catch(e){if(![429,500,503].includes(e.status))throw e;await sleep(2500);return geminiCall(input,geminiKind,img)}}
- const order=KEY.startsWith('AQ.')&&!process.env.GEMINI_BASE_URL?['express','studio']:['studio'];const errs=[];
- for(const kind of order){try{const t=await geminiCall(input,kind,img);geminiKind=kind;return t}catch(e){errs.push(e);if(e.status&&e.status<500&&e.status!=429)continue;throw e}}
- // Every endpoint refused the key: report each one's answer (they usually differ, and the second one is often the useful one).
- if(errs.length<2)throw errs[0];
- const e=new Error(errs.map((x,i)=>(order[i]=='express'?'Vertex AI endpoint: ':'AI Studio endpoint: ')+x.message).join(' | '));e.status=errs[errs.length-1].status;throw e}
+const BUSY=[429,500,503,504]; // overloaded, briefly rate limited or too slow: another model may well answer
+// The Gemini models this key may use (AI Studio endpoint), best first: newest generation, and within it flash, flash-lite, then the rest.
+// Reused for an hour. Used only when the main model is busy.
+let gemList=null;
+async function geminiModels(){
+ if(gemList&&Date.now()-gemList.at<3600000)return gemList.list;
+ const r=await fetch(`${BASE}/models?pageSize=200`,{headers:{'x-goog-api-key':KEY},signal:AbortSignal.timeout(8000)});const j=await r.json().catch(()=>({}));
+ const ver=n=>{const m=/gemini-(\d+(?:\.\d+)?)/.exec(n);return m?+m[1]:0},rank=n=>/flash-lite/.test(n)?1:/flash/.test(n)?0:2;
+ const list=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>String(m.name||'').replace(/^models\//,''))
+  .filter(n=>/^gemini-/.test(n)&&!/image|tts|audio|live|embed|robotic|computer|nano|thinking|exp|preview|-\d{3}$|latest/i.test(n))
+  .sort((x,y)=>ver(y)-ver(x)||rank(x)-rank(y)||x.localeCompare(y)); // newest generation first
+ gemList={at:Date.now(),list};return list}
+// deadline: when the whole request must be finished (the host drops requests after 100 s); time is kept back for Groq.
+async function gemini(input,img,deadline){
+ deadline=deadline||Date.now()+REQUEST_MS;const left=()=>deadline-Date.now()-(GKEY?GROQ_MS:0);
+ // AQ. keys normally belong to Vertex AI (aiplatform). If that endpoint refuses the key (API disabled, wrong project type,
+ // permission), try the AI Studio endpoint, and remember the one that accepted the key.
+ let first;
+ if(geminiKind){try{return await geminiCall(input,geminiKind,img,null,Math.min(GEMINI_MS,left()))}catch(e){if(!BUSY.includes(e.status))throw e;first=e}}
+ else{
+  const order=KEY.startsWith('AQ.')&&!process.env.GEMINI_BASE_URL?['express','studio']:['studio'];const errs=[];
+  for(const kind of order){try{const t=await geminiCall(input,kind,img,null,Math.min(GEMINI_MS,left()));geminiKind=kind;return t}
+   catch(e){errs.push(e);if(BUSY.includes(e.status)){geminiKind=kind;first=e;break}if(e.status&&e.status<500)continue;throw e}}
+  if(!first){ // every endpoint refused the key: report each one's answer (the second is often the useful one)
+   if(errs.length<2)throw errs[0];
+   const e=new Error(errs.map((x,i)=>(order[i]=='express'?'Vertex AI endpoint: ':'AI Studio endpoint: ')+x.message).join(' | '));e.status=errs[errs.length-1].status;throw e}}
+ // The main model is busy: try up to two other Gemini models this key can use, while there is time.
+ if(geminiKind!='studio')throw first;
+ const alts=(await geminiModels().catch(()=>[])).filter(m=>m!==geminiModel&&!retired.has(m)).slice(0,2);
+ for(const m of alts){
+  if(left()<8000)break;
+  try{const t=await geminiCall(input,'studio',img,m,Math.min(GEMINI_MS,left()));console.warn(`Gemini ${geminiModel} was busy (${first.status}); ${m} answered instead.`);return t}
+  catch(e){if(!BUSY.includes(e.status)&&e.status!=404&&e.status!=400)break}}
+ throw first}
 // Which kind of key is set, for the check below (never the key itself).
 const keyKind=k=>!k?'none':k.startsWith('AQ.')?'Vertex AI express key (starts with AQ.)':k.startsWith('AIza')?'Google AI Studio key (starts with AIza)':'unrecognised key format';
 const STARTED=new Date().toISOString();
@@ -77,6 +104,10 @@ async function groqModels(){const r=await fetch(`${GBASE}/models`,{headers:{Auth
  return(j.data||[]).filter(m=>m.active!==false).map(m=>m.id).filter(id=>!/whisper|tts|guard|playai|orpheus|compound|prompt/i.test(id))}
 async function groq(input){
  try{return await groqCall(input,groqModel)}catch(e){
+  // Rate or size limits are counted per model on Groq: another model usually still has room.
+  if(e.status==429||e.status==413||e.code=='rate_limit_exceeded'){
+   const avail=await groqModels().catch(()=>[]);const alt=GPREF.filter(m=>avail.includes(m)).find(m=>m!=groqModel&&!['llama-3.1-8b-instant','openai/gpt-oss-20b'].includes(m));
+   if(alt){console.warn(`Groq ${groqModel} hit its limit; trying ${alt}.`);return await groqCall(input,alt)}}
   if(!(e.code=='model_not_found'||e.code=='model_decommissioned'||/does not exist|do not have access|decommissioned/i.test(e.message)))throw e;
   const avail=await groqModels().catch(()=>[]);const pick=[...GPREF.filter(m=>avail.includes(m)),...avail].find(m=>m!=groqModel);
   if(!pick)throw e;console.warn(`Groq model ${groqModel} unavailable; switching to ${pick}. Set GROQ_MODEL=${pick} to make this permanent.`);
@@ -84,7 +115,7 @@ async function groq(input){
 // Gemini first (if configured); fall back to Groq only on a Gemini failure or when Gemini isn't configured at all.
 // Groq gets the text only (the prompts include the problem's text).
 async function askAI(input,img){
- if(KEY){try{return await gemini(input,img)}catch(e){console.error('Gemini failed:',e.message);if(!GKEY)throw e;try{return await groq(input)}catch(e2){console.error('Groq failed:',e2.message);throw new Error(`Primary AI (Gemini) failed: ${e.message}. Backup AI (Groq) also failed: ${e2.message}`)}}}
+ if(KEY){try{return await gemini(input,img,Date.now()+REQUEST_MS)}catch(e){console.error('Gemini failed:',e.message);if(!GKEY)throw e;try{return await groq(input)}catch(e2){console.error('Groq failed:',e2.message);throw new Error(`Primary AI (Gemini) failed: ${e.message}. Backup AI (Groq) also failed: ${e2.message}`)}}}
  if(GKEY)return await groq(input);
  throw new Error('No AI key is set on the server.')}
 // /api/health?check=1: asks each configured AI for one word and reports whether it answered (and the error if not).
@@ -94,6 +125,7 @@ async function aiCheck(){
  if(lastCheck&&Date.now()-lastCheck.at<60000)return lastCheck.res;
  const one=async(name,fn)=>{const t0=Date.now();try{const t=await fn('Reply with the single word OK.');return{ok:true,ms:Date.now()-t0,reply:String(t).trim().slice(0,20)}}catch(e){return{ok:false,ms:Date.now()-t0,status:e.status||null,error:String(e.message||e).slice(0,700)}}};
  const res={checked:new Date().toISOString(),serverStarted:STARTED,geminiKey:keyKind(KEY),geminiModel,gemini:KEY?await one('gemini',gemini):'not configured',groq:GKEY?await one('groq',groq):'not configured'};
+ if(KEY&&geminiKind=='studio')res.geminiModelsAvailable=await geminiModels().catch(e=>'could not list: '+e.message);
  lastCheck={at:Date.now(),res};return res}
 // Sign-in check shared by the AI endpoints. Returns the user (or {} when sign-in is off), or null after sending the error.
 async function gate(req,res){
