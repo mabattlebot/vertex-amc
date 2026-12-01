@@ -3519,7 +3519,7 @@ function probLessonHTML(){
    items: {p, why, related} for 'amc'; {ai:true, text, choices, answer, solution:[...]} for 'ai'. */
 const pQ=it=>it.ai?it:it.p,pAns=it=>it.ai?it.answer:ansOf(it.p);
 const lsGet=k=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch(e){return null}},lsSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-const simKey=id=>'vertex-sim2:'+id,varKey=id=>'vertex-var1:'+id;
+const simKey=id=>'vertex-sim2:'+id,varKey=id=>'vertex-var2:'+id;
 // Pull one JSON object out of an AI reply. With `key`, the last object starting with that key (the reply may show work first).
 // LaTeX written with a single backslash (\frac) would become a control character, so lone backslashes are doubled first.
 function aiJSON(text,key){let t=String(text||'').replace(/```(?:json)?/gi,''),a=-1;
@@ -3561,56 +3561,100 @@ Write math in LaTeX ($...$ inline). Because this is JSON, double every backslash
 function fillSim(r,cand){const have=new Set(r.items.map(x=>x.p.id));
  for(const x of cand){if(r.items.length>=5)break;if(!have.has(x.id)){have.add(x.id);r.items.push({p:x,related:true})}}return r}
 
-function varPrompt(p,ans,made){return `You are an expert AMC 10 problem writer. A student just learned how to solve the ORIGINAL problem below. Write 6 new practice problems that drill EXACTLY the same method, so the student repeats the steps they just learned until they own them.
+/* AI variations must be genuinely NEW practice, not the original with new names: every important number changes, the
+   answer is worked out again for the new numbers, and the set mixes several kinds of change. The prompt asks for this;
+   varIssue() enforces it in code, and checkVariants() has a separate AI call re-solve every problem and judge whether it
+   is well-posed. Only problems that pass all of it are shown. */
+// The numbers that carry a problem (LaTeX commands removed). 0, 1 and 2 are left out: they are usually structural (x^2, "twice").
+const keyNums=s=>[...new Set((String(s||'').replace(/\\[a-zA-Z]+/g,' ').match(/\d+(?:\.\d+)?/g)||[]).map(Number).filter(n=>n>2))];
+// The value of an answer choice, so "$\frac{3}{4}$" and "$0.75$" compare equal; anything else compares as text.
+function choiceVal(c){let s=String(c||'').replace(/\$|\\[,;!]|\\left|\\right|\s/g,'').replace(/\\[dt]?frac\{([^{}]+)\}\{([^{}]+)\}/g,'($1)/($2)');
+ const m=/^\(?(-?[\d.]+)\)?(?:\/\(?([\d.]+)\)?)?$/.exec(s);return m?(m[2]?m[1]/m[2]:+m[1]):s.toLowerCase()}
+const sameChoice=(a,b)=>{const x=choiceVal(a),y=choiceVal(b);return typeof x=='number'&&typeof y=='number'?Math.abs(x-y)<1e-9*Math.max(1,Math.abs(y)):x===y};
+const jac=(a,b)=>{const A=new Set(a),B=new Set(b);if(!A.size&&!B.size)return 1;let n=0;for(const x of A)if(B.has(x))n++;return n/(A.size+B.size-n)};
+const textWords=s=>String(s||'').toLowerCase().replace(/\\[a-zA-Z]+/g,' ').match(/[a-z]{3,}/g)||[];
+// Why a candidate is not good enough (empty string: it is). kept: the variations already accepted for this set.
+function varIssue(v,p,ans,kept){
+ const O=keyNums(p.text||p.o),V=keyNums(v.text),stay=O.filter(n=>V.includes(n));
+ const vAns=v.choices[v.answer],sameAns=sameChoice(vAns,p.choices[ans]);
+ if(O.length&&stay.length*2>O.length)return 'kept most of the original numbers ('+stay.join(', ')+')';
+ if(!O.length&&sameAns)return 'had the same answer as the original';
+ if(sameAns&&kept.some(k=>sameChoice(k.choices[k.answer],p.choices[ans])))return 'had the same answer as the original, like another problem in the set';
+ for(const k of kept){
+  const nums=jac(keyNums(k.text),V),words=jac(textWords(k.text),textWords(v.text)),kAns=sameChoice(k.choices[k.answer],vAns);
+  if(nums>=.7&&kAns)return 'repeated another problem in the set with almost the same numbers';
+  if(words>=.85&&nums>=.5)return 'were nearly copies of another problem in the set';
+  if(kAns&&words>=.6)return 'had the same answer and setup as another problem in the set'}
+ return ''}
+
+function varPrompt(p,ans,made,why){const nums=keyNums(p.text||p.o);return `You are an expert AMC 10 problem writer. A student just learned how to solve the ORIGINAL problem below. Write 8 NEW practice problems that need the same mathematical idea and the same problem-solving method, but are genuinely new problems: new numbers, new quantities and a new answer that the student has to work out again.
 
 ORIGINAL (${cite(p)}, difficulty ${p.d} of 5)
 ${probFacts(p)}
 Correct answer: (${L5[ans]}) ${p.choices[ans]}
-HOW IT IS SOLVED (these are the steps every new problem must use):
+HOW IT IS SOLVED (the method every new problem must need):
 ${methodOf(p)}
 
-Rules for every new problem:
-- Same structure and the same solving steps, in the same order, as the original. A student who understood the original solution must be able to solve it with no new idea, trick or formula.
-- Change only small things: the numbers, the names, objects or setting, or the wording. Do not add or remove conditions, do not change what kind of quantity is asked for, and keep the difficulty the same.
-- Choose numbers so every step works out as cleanly as in the original (whole numbers or simple fractions where the original has them). Check each computation.
+What MUST change in every new problem:
+- Every important number.${nums.length?` The original's numbers are ${nums.join(', ')}: replace each of them with a different value (small structural constants such as "twice" or a square may stay).`:''} Change whatever quantities the problem has: the number of people, objects, groups, choices or arrangements; distances, speeds, rates and times; lengths, angles, areas and other dimensions; prices, percents, ratios and probabilities; ages, counts and totals.
+- The answer. Work it out from scratch for the new numbers. It will usually differ from the original's answer; never copy the original's answer or its answer choices.
+- Changing only names, objects or wording is NOT a new problem and will be rejected.
+
+What must stay:
+- The same mathematical concept and the same core method: a student who understood the original solution can solve each one with no new idea, trick or formula, and the difficulty stays about the same.
+
+Make the 8 problems different from each other, not one problem with small edits. Use a mix of these kinds of change (each still solved by the same method):
+1. Same kind of setup, all numbers new (2 problems, with clearly different numbers from each other).
+2. A new scenario or context with new numbers (2 problems).
+3. A twist that keeps the method: ask for a different unknown in the same relationship, or give what was asked and ask for what was given (2 problems).
+4. A change of scale: noticeably larger or smaller quantities, or one more or one fewer object, group or step, when the method still applies the same way (2 problems).
+No two problems may use the same set of numbers, and their answers should differ.
+
+For every problem:
+- Choose numbers so every step works out cleanly (whole numbers or simple fractions where the original has them) and the problem is consistent and has exactly one answer. Solve it yourself and check every computation.
 - Self-contained in words: the student sees no diagram, so describe any figure fully.
-- Exactly 5 answer choices in the same style as the original, exactly one correct; the wrong ones are answers that common mistakes would give. Vary which letter is correct across the problems.
-- The 6 problems must differ from each other and from the original.
-- "solution": the original's solution steps redone with the new numbers, one short step per item, ending with the answer.${made.length?`\nThese problems are already written, so do not repeat them:\n${made.map(x=>'- '+x.text.slice(0,200)).join('\n')}`:''}
+- Exactly 5 answer choices in the style of the original, exactly one correct; the wrong ones are answers common mistakes would give. Vary which letter is correct across the problems.
+- "changed": one short line saying which quantities changed and how, for example "8 teams -> 11 teams; 3 games per pair -> 2".
+- "solution": the method's steps worked out with the new numbers, one short step per item, ending with the answer.${made.length?`\nThese problems are already written; the new ones must differ from them too:\n${made.map(x=>'- '+x.text.slice(0,200)).join('\n')}`:''}${why.length?`\nSome of your previous problems were rejected because they ${[...new Set(why)].slice(0,4).join('; ')}. Do not do that again.`:''}
 
 Reply with ONE JSON object and nothing else (no code fences):
-{"method":"one sentence naming the method being practised","problems":[{"text":"...","choices":["","","","",""],"answer":"C","solution":["step","step"]}]}
+{"method":"one sentence naming the method being practised","problems":[{"text":"...","choices":["","","","",""],"answer":"C","changed":"...","solution":["step","step"]}]}
 Write all math in LaTeX ($...$ inline), including each answer choice (for example "$12$"). Because this is JSON, double every backslash: \\\\frac, \\\\sqrt. Currency as \\\\$5. Keep every string on one line.`}
 function cleanVariant(v){if(!v||typeof v.text!='string'||!v.text.trim()||!Array.isArray(v.choices)||v.choices.length!=5)return null;
  const choices=v.choices.map(c=>String(c==null?'':c).trim()),L=String(v.answer||'').trim().toUpperCase().replace(/[^A-E]/g,'');
  if(L.length!=1||choices.some(c=>!c)||new Set(choices.map(c=>c.replace(/[\s$]/g,''))).size<5)return null;
  const sol=(Array.isArray(v.solution)?v.solution:[v.solution]).map(s=>String(s||'').trim()).filter(Boolean);
- return{ai:true,text:v.text.trim(),choices,answer:L5.indexOf(L),solution:sol}}
-// A separate call solves each new problem without seeing the intended answer; returns true where it agrees.
+ return{ai:true,text:v.text.trim(),choices,answer:L5.indexOf(L),solution:sol,changed:String(v.changed||'').trim()}}
+// A separate call solves each new problem without seeing the intended answer, and says whether it is well-posed.
+// Returns true where it gets the same answer and finds nothing wrong.
 async function checkVariants(list){
  const r=await AI(`Solve each multiple-choice problem below carefully and independently. Work each one out step by step before choosing; do not guess.
+Then check each problem itself: it must be consistent (no contradictory or impossible numbers), give enough information, and have exactly one correct choice. If something is wrong, mark it "valid": false.
 
 ${list.map((x,i)=>`PROBLEM ${i+1}: ${x.text}\nChoices: ${x.choices.map((c,k)=>'('+L5[k]+') '+c).join('   ')}`).join('\n\n')}
 
 After your work, finish with ONE JSON object on its own line, one entry per problem in order:
-{"answers":[{"n":1,"letter":"A"}]}`);
+{"answers":[{"n":1,"letter":"A","valid":true}]}`);
  const j=aiJSON(r.text,'answers'),got={};
- (Array.isArray(j.answers)?j.answers:[]).forEach(a=>{got[+a.n]=String(a.letter||'').trim().toUpperCase().slice(0,1)});
+ (Array.isArray(j.answers)?j.answers:[]).forEach(a=>{got[+a.n]=a.valid===false||String(a.valid).toLowerCase()=='false'?'!':String(a.letter||'').trim().toUpperCase().slice(0,1)});
  return list.map((x,i)=>got[i+1]===L5[x.answer])}
 async function makeVariants(p,fresh){
  if(!fresh){const c=lsGet(varKey(p.id));if(c&&Array.isArray(c.items)&&c.items.length)return{items:c.items,method:c.method,src:'ai'}}
  const ans=ansOf(p);if(ans==null)throw new Error('This problem has no answer key yet, so new versions of it cannot be checked.');
- const kept=[],seen=new Set();let method='',tried=0;
- for(let round=0;round<2&&kept.length<5;round++){
-  let j;try{j=aiJSON((await AI(varPrompt(p,ans,kept))).text)}catch(e){if(e&&e.code)throw e;continue}
+ const kept=[],seen=new Set(),why=[];let method='',tried=0,copies=0;
+ for(let round=0;round<3&&kept.length<5;round++){
+  let j;try{j=aiJSON((await AI(varPrompt(p,ans,kept,why))).text)}catch(e){if(e&&e.code)throw e;continue}
   method=method||String(j.method||'').trim();
-  const cand=(Array.isArray(j.problems)?j.problems:[]).map(cleanVariant).filter(x=>x&&!seen.has(x.text));if(!cand.length)continue;
+  // Too close to the original or to each other: rejected before the answer check, and never shown.
+  const cand=[];
+  for(const x of (Array.isArray(j.problems)?j.problems:[]).map(cleanVariant)){if(!x||seen.has(x.text))continue;seen.add(x.text);
+   const w=varIssue(x,p,ans,kept.concat(cand));if(w){why.push(w);copies++;continue}cand.push(x)}
+  if(!cand.length)continue;
   tried+=cand.length;const ok=await checkVariants(cand);
-  cand.forEach((x,i)=>{if(seen.has(x.text))return;seen.add(x.text);if(ok[i]&&kept.length<5)kept.push(x)})} // a problem that failed the check never comes back
- if(!kept.length)throw new Error(tried?'None of the new problems passed the answer check. Try again for a fresh set.':'The AI could not write practice problems just now. Try again.');
+  cand.forEach((x,i)=>{if(!ok[i]){why.push('had an answer that did not check out or were not well-posed');return}if(kept.length<5&&!varIssue(x,p,ans,kept))kept.push(x)})} // a rejected problem never comes back
+ if(!kept.length)throw new Error(tried?'None of the new problems passed the answer check. Try again for a fresh set.':copies?'The AI kept writing problems too close to the original. Try again.':'The AI could not write practice problems just now. Try again.');
  lsSet(varKey(p.id),{items:kept,method,at:Date.now()});
  return{items:kept,method,src:'ai'}}
-
 function pracChooser(){const sign=aiNeedsSignIn();
  return `<div class="pr-pick mt"><h2>Practice what you just learned</h2><p class="t2">Five more problems that need this same method, so it sticks.</p>
  <div class="pr-opts">
@@ -3634,7 +3678,7 @@ function pracHTML(){const pr=PL.prac,ai=pr.kind=='ai',other=ai?'amc':'ai';
   return h+`<div class="ban ok mt2"><h3>Practice set done 🎉</h3><p>You got ${pr.right} of ${n} right. ${all?'Same method, '+n+' times in a row: that is how it sticks.':'Look back at the steps of the ones you missed, then try another set to lock the method in.'}</p></div>
   <div class="row mt">${ai?`<button class="btn pri" onclick="startPractice('ai',true)">5 new variations</button>`:''}<button class="btn${ai?'':' pri'}" onclick="startPractice('${other}')" ${other=='ai'&&!AI?'disabled':''}>${ai?'5 similar AMC 10 problems':'5 AI-made variations'}</button><button class="btn gh" onclick="closeProbLesson()">Back to problems</button></div>`}
  const q=pQ(it),ans=pAns(it),done=pr.ph=='feedback';
- h+=ai?`<div class="cite mt2"><span class="chip">Based on ${cite(PL.p)}</span><span class="chip w">Difficulty ${PL.p.d}</span></div>`
+ h+=ai?`<div class="cite mt2"><span class="chip">Based on ${cite(PL.p)}</span><span class="chip w">Difficulty ${PL.p.d}</span></div>${it.changed?`<p class="t2 mt2" style="font-size:14px"><b>What changed:</b> ${M(it.changed)}</p>`:''}`
   :`<div class="cite mt2"><b>${cite(q)}</b><span class="chip">${q.topic}</span><span class="chip w">Difficulty ${q.d}</span></div>
    ${it.why?`<p class="t2 mt2"><b>Same method:</b> ${M(it.why)}</p>`:it.related?`<p class="t2 mt2">A looser match: same topic and similar wording, but the main step may differ.</p>`:''}`;
  h+=`<div class="ptext mt2">${M(q.text)}</div>${!ai&&FIG[q.id]?`<div class="fig"><img src="${FIG[q.id]}" alt="Diagram"></div>`:''}
