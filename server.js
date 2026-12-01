@@ -5,7 +5,7 @@ const http=require('http'),fs=require('fs'),path=require('path'),crypto=require(
 try{for(const l of fs.readFileSync(path.join(__dirname,'.env'),'utf8').split('\n')){const m=l.match(/^\s*([A-Z_]+)\s*=\s*(.*)\s*$/);if(m&&!l.trim().startsWith('#')&&!(m[1] in process.env))process.env[m[1]]=m[2]}}catch(e){}
 const KEY=process.env.GEMINI_API_KEY,MODEL=process.env.GEMINI_MODEL||'gemini-2.5-flash',BASE=process.env.GEMINI_BASE_URL||'https://generativelanguage.googleapis.com/v1beta',PORT=process.env.PORT||3000;
 const GKEY=process.env.GROQ_API_KEY,GMODEL=process.env.GROQ_MODEL||'llama-3.3-70b-versatile',GBASE=process.env.GROQ_BASE_URL||'https://api.groq.com/openai/v1';
-const PUB=path.join(__dirname,'public'),DATA=path.join(__dirname,'data'),MIME={'.html':'text/html; charset=utf-8','.json':'application/json','.js':'text/javascript','.css':'text/css'};
+const PUB=path.join(__dirname,'public'),DATA=path.join(__dirname,'data'),MIME={'.html':'text/html; charset=utf-8','.json':'application/json','.js':'text/javascript','.css':'text/css','.png':'image/png'};
 // Other sites allowed to call /api/* from the browser (e.g. the GitHub Pages copy). Comma separated; empty = same site only.
 const ORIGINS=(process.env.ALLOWED_ORIGINS||'').split(',').map(o=>o.trim().replace(/[/]+$/,'')).filter(Boolean);
 const hits=new Map();const limited=ip=>{const now=Date.now(),a=(hits.get(ip)||[]).filter(t=>now-t<60000);a.push(now);hits.set(ip,a);return a.length>20};
@@ -25,26 +25,27 @@ async function verifyUser(req){
  const u=await r.json().catch(()=>null);if(!u||!u.id)return null;
  if(authCache.size>5000)authCache.clear();authCache.set(h,{user:{id:u.id},exp:Date.now()+60000});return{id:u.id}}
 const send=(res,code,obj)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(obj))};
-const toContents=input=>(typeof input=='string'?[{role:'user',content:input}]:input).map(t=>({role:t.role=='assistant'?'model':'user',parts:[{text:String(t.content).slice(0,30000)}]}));
+// img (optional): a PNG Buffer shown to Gemini with the first user turn (the original MathCounts problem page).
+const toContents=(input,img)=>(typeof input=='string'?[{role:'user',content:input}]:input).map((t,i)=>({role:t.role=='assistant'?'model':'user',parts:[{text:String(t.content).slice(0,30000)},...(img&&i==0?[{inline_data:{mime_type:'image/png',data:img.toString('base64')}}]:[])]}));
 const toMessages=input=>(typeof input=='string'?[{role:'user',content:input}]:input).map(t=>({role:t.role=='assistant'?'assistant':'user',content:String(t.content).slice(0,30000)}));
 // Key types: Google AI Studio keys (AIza...) use the generativelanguage endpoint with an x-goog-api-key header.
 // Vertex AI Express keys (AQ....) use the aiplatform endpoint with ?key=. Auto-detected; override with GEMINI_BASE_URL / GEMINI_EXPRESS_BASE.
 const EXPRESS=process.env.GEMINI_EXPRESS_BASE||'https://aiplatform.googleapis.com/v1/publishers/google';
 const redact=(s,k)=>k?String(s).split(k).join('[key]'):String(s);
 // One Gemini call against one endpoint. kind: 'express' (aiplatform, ?key=) or 'studio' (generativelanguage, x-goog-api-key).
-async function geminiCall(input,kind){
+async function geminiCall(input,kind,img){
  const url=kind=='express'?`${EXPRESS}/models/${MODEL}:generateContent?key=${encodeURIComponent(KEY)}`:`${BASE}/models/${MODEL}:generateContent`;
  const headers={'Content-Type':'application/json'};if(kind!='express')headers['x-goog-api-key']=KEY;
- const r=await fetch(url,{method:'POST',headers,body:JSON.stringify({contents:toContents(input),generationConfig:{temperature:0.4}})});
+ const r=await fetch(url,{method:'POST',headers,body:JSON.stringify({contents:toContents(input,img),generationConfig:{temperature:0.4}})});
  const j=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(redact((j.error&&j.error.message)||('Gemini error '+r.status),KEY));e.status=r.status;throw e}
  return(j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts||[]).map(p=>p.text||'').join('')}
 // AQ. keys normally belong to Vertex AI (aiplatform). If that endpoint refuses the key (API disabled, wrong
 // project type, permission), try the AI Studio endpoint before giving up, and remember whichever one worked.
 let geminiKind=null;
-async function gemini(input){
- if(geminiKind)return geminiCall(input,geminiKind);
+async function gemini(input,img){
+ if(geminiKind)return geminiCall(input,geminiKind,img);
  const order=KEY.startsWith('AQ.')&&!process.env.GEMINI_BASE_URL?['express','studio']:['studio'];let first;
- for(const kind of order){try{const t=await geminiCall(input,kind);geminiKind=kind;return t}catch(e){first=first||e;if(e.status&&e.status<500&&e.status!=429)continue;throw e}}
+ for(const kind of order){try{const t=await geminiCall(input,kind,img);geminiKind=kind;return t}catch(e){first=first||e;if(e.status&&e.status<500&&e.status!=429)continue;throw e}}
  throw first}
 // Groq's API is OpenAI-compatible: POST {model, messages} with a Bearer token.
 // If the configured model is retired or not enabled for this account, pick an available chat model automatically.
@@ -63,8 +64,9 @@ async function groq(input){
   if(!pick)throw e;console.warn(`Groq model ${groqModel} unavailable; switching to ${pick}. Set GROQ_MODEL=${pick} to make this permanent.`);
   groqModel=pick;return await groqCall(input,pick)}}
 // Gemini first (if configured); fall back to Groq only on a Gemini failure or when Gemini isn't configured at all.
-async function askAI(input){
- if(KEY){try{return await gemini(input)}catch(e){console.error('Gemini failed:',e.message);if(!GKEY)throw e;try{return await groq(input)}catch(e2){console.error('Groq failed:',e2.message);throw new Error(`Primary AI (Gemini) failed: ${e.message}. Backup AI (Groq) also failed: ${e2.message}`)}}}
+// Groq gets the text only (the prompts include the problem's text).
+async function askAI(input,img){
+ if(KEY){try{return await gemini(input,img)}catch(e){console.error('Gemini failed:',e.message);if(!GKEY)throw e;try{return await groq(input)}catch(e2){console.error('Groq failed:',e2.message);throw new Error(`Primary AI (Gemini) failed: ${e.message}. Backup AI (Groq) also failed: ${e2.message}`)}}}
  if(GKEY)return await groq(input);
  throw new Error('No AI key is set on the server.')}
 // Sign-in check shared by the AI endpoints. Returns the user (or {} when sign-in is off), or null after sending the error.
@@ -83,7 +85,9 @@ http.createServer(async(req,res)=>{const url=req.url.split('?')[0];
   if(req.method=='OPTIONS'){res.writeHead(204);return res.end()}}
  if(url=='/api/health')return send(res,200,{ai:!!(KEY||GKEY),provider:KEY?'gemini':(GKEY?'groq':null),backup:!!(KEY&&GKEY),model:KEY?MODEL:(GKEY?groqModel:null),auth:AUTH_REQUIRED});
  if(url=='/api/ai'&&req.method=='POST'){const who=await gate(req,res);if(!who)return;const b=await readJson(req,res,200000);if(!b)return;
-  try{if(!b.input)throw new Error('Missing input');return send(res,200,{text:await askAI(b.input)})}catch(e){return send(res,500,{error:String(e.message||e)})}}
+  // b.mc: a MathCounts problem id whose original image goes to the AI with the prompt.
+  let img=null;if(b.mc!=null){if(!/^20[0-9]{2}[NSP][ST][0-9]{2}$/.test(String(b.mc)))return send(res,400,{error:'Bad problem id'});try{img=fs.readFileSync(path.join(PUB,'mathcounts','img',b.mc+'.png'))}catch(e){}}
+  try{if(!b.input)throw new Error('Missing input');return send(res,200,{text:await askAI(b.input,img)})}catch(e){return send(res,500,{error:String(e.message||e)})}}
  // Saved lessons: returns the stored lesson for a problem, or writes, checks and stores one (one AI call per problem).
  if(url=='/api/lesson'&&req.method=='POST'){const who=await gate(req,res);if(!who)return;const b=await readJson(req,res,2000);if(!b)return;
   if(!/^20[0-2][0-9][AB][0-9]{1,2}$/.test(String(b.id||'')))return send(res,400,{error:'Bad problem id'});
