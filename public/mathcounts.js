@@ -46,39 +46,9 @@ const mcAI = (input, id) => AI(input, id ? { mc: id } : undefined);
 const mcStr = v => typeof v == 'string' ? v.trim() : '';
 
 /* ---------- answers: MATHCOUNTS answers are exact values typed by the student ----------
-   mcNum evaluates what a student might type: 12, -3.5, $4.35, 2,450, 3/4, 2 1/2, 39π, 7π/3, 2√13, (√3-1)/2, 2^5. */
-function mcNum(s) {
-  s = String(s).replace(/^(-?\d+)\s+(\d+)\/(\d+)$/, (m, a, b, c) => `(${a}${a[0] == '-' ? '-' : '+'}${b}/${c})`).replace(/\s+/g, '').replace(/[×·]/g, '*').replace(/÷/g, '/');
-  let i = 0; const pk = () => s[i];
-  function expr() { let v = term(); while (pk() == '+' || pk() == '-') { const o = s[i++], r = term(); v = o == '+' ? v + r : v - r } return v }
-  function term() { let v = unary(); for (;;) { const c = pk(); if (c == '*' || c == '/') { i++; const r = unary(); v = c == '*' ? v * r : v / r } else if (c && /[\d.(π√]/.test(c)) v *= power(); else break } return v }
-  function unary() { if (pk() == '-') { i++; return -unary() } if (pk() == '+') { i++; return unary() } return power() }
-  function power() { const b = atom(); if (pk() == '^') { i++; return Math.pow(b, unary()) } return b }
-  function atom() { const c = pk(); if (c == '(') { i++; const v = expr(); if (s[i++] != ')') throw 0; return v } if (c == 'π') { i++; return Math.PI }
-    if (c == '√') { i++; return Math.sqrt(power()) } const m = /^\d*\.?\d+/.exec(s.slice(i)); if (!m) throw 0; i += m[0].length; return parseFloat(m[0]) }
-  try { const v = expr(); return i === s.length ? v : NaN } catch (e) { return NaN }
-}
-function mcPrep(s) {
-  s = String(s == null ? '' : s).trim().toLowerCase().replace(/[−–‒—]/g, '-').replace(/\\pi|pi(?![a-z])/g, 'π').replace(/\\sqrt|sqrt/g, '√').replace(/[{}]/g, '')
-    .replace(/\\(?:d|t)?frac\s*\(?([^()\s]+)\)?\s*\(?([^()\s]+)\)?/g, '($1)/($2)').replace(/\\cdot|\\times/g, '*').replace(/\$|\\\$/g, '').replace(/\\%|%/g, '');
-  while (/(\d),(\d{3})(?!\d)/.test(s)) s = s.replace(/(\d),(\d{3})(?!\d)/, '$1$2');
-  // drop a unit typed after a number (12 cm, 39π units², 45 degrees)
-  s = s.replace(/^([-+*/^().\sπ√]*\d(?:[-+*/^().\d\sπ√]*[\d)π])?)\s*(?:[a-z°²³][a-z°²³.\s/^\d]*)$/, '$1').trim();
-  return s;
-}
-const mcTime = s => String(s).toLowerCase().replace(/[\s.]/g, '').replace(/:00(?=[ap]m|$)/, '');
-function mcPair(s) { const m = /^\((.+),(.+)\)$/.exec(s.replace(/\s/g, '')); return m ? [mcNum(m[1]), mcNum(m[2])] : null }
-function mcSame(given, off) {
-  const raw = String(off).toLowerCase(); if (!String(given || '').trim()) return false;
-  if (/\d:\d\d|\d\s*[ap]\.?m\.?$/.test(raw)) return mcTime(given) == mcTime(raw);
-  const a = mcPrep(given), b = mcPrep(off); if (!a) return false;
-  const pa = mcPair(a), pb = mcPair(b);
-  if (pb) return !!pa && pa.every((x, i) => Math.abs(x - pb[i]) < 1e-9 * Math.max(1, Math.abs(pb[i])));
-  const x = mcNum(a), y = mcNum(b);
-  if (isFinite(x) && isFinite(y)) return Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(y));
-  return a.replace(/[^a-z0-9π√/.-]/g, '') == b.replace(/[^a-z0-9π√/.-]/g, '');
-}
-const mcMatch = (given, alts) => (alts || []).some(a => mcSame(given, a));
+   Checked by mc-answer.js, which the server uses too, so students, lessons and the AI's own solutions are all compared
+   with the official answer the same way (12, 3/4, 2 1/2, 39π, 2√13, \frac{1}{25}, times, ordered pairs, words). */
+const { num: mcNum, prep: mcPrep, same: mcSame, match: mcMatch } = window.MCAnswer;
 // MATHCOUNTS wants simplest form: a decimal for a "common fraction" answer is the right value but would not be accepted.
 function formNote(p, given) {
   const g = mcPrep(given), off = (p.ans || [])[0] || '';
@@ -239,11 +209,12 @@ window.mcCoachCtx = function () {
     CO.quick = done ? ['Explain the solution step by step', 'Why is my answer wrong?', 'How is this the same as the lesson problem?'] : ['Give me a hint', 'How is this the same as the lesson problem?', 'Check my first step'];
   } else if (L) {
     CO.mc = L.p.id; CO.hintsOnly = false;
-    CO.ctx = `Teaching this specific problem: ${mcFacts(L.p)}\n${mcOff(L.p)}${L.L ? '\nLesson solution: ' + L.L.solution.join(' ') : ''}`;
+    CO.ctx = `Teaching this specific problem: ${mcFacts(L.p)}\n${L.L && L.L.check ? 'Verified answer: ' + L.L.answer : mcOff(L.p)}${L.L ? '\nVerified solution (follow it; do not contradict it): ' + L.L.solution.join(' ') : ''}`;
     CO.quick = ['Explain that step again differently', 'Why does this method work?', 'Show me a simpler example of this idea'];
   } else if (q) {
     CO.mc = q.p.id; const rev = q.phase == 'done'; CO.hintsOnly = !rev;
-    CO.ctx = mcFacts(q.p) + (rev ? `\n${mcOff(q.p)}\nThe student answered: ${q.given || '(nothing)'}${q.ok != null ? ', which was ' + (q.ok ? 'correct' : 'wrong') : ''}.` : '');
+    const V = mcCachedLesson(q.p.id);
+    CO.ctx = mcFacts(q.p) + (rev ? `\n${V ? 'Verified answer: ' + V.answer : mcOff(q.p)}${V ? '\nVerified solution (follow it; do not contradict it): ' + V.solution.join(' ') : ''}\nThe student answered: ${q.given || '(nothing)'}${q.ok != null ? ', which was ' + (q.ok ? 'correct' : 'wrong') : ''}.` : '');
     CO.quick = rev ? ['Explain the solution step by step', 'Why is my answer wrong?', 'Teach me the idea behind this'] : ['Give me a hint', 'What kind of problem is this?', 'Check my first step'];
   } else { CO.mc = null; CO.hintsOnly = false; CO.ctx = 'The student is practising for MATHCOUNTS.'; CO.quick = ['How should I pace myself in the Sprint round?', 'What topics come up most in MATHCOUNTS?'] }
 };
@@ -257,15 +228,19 @@ async function mcHint() {
   const c = lsGet(hintKey(q.p.id)); if (c && Array.isArray(c) && c.length) { q.hints = c; q.hi = 1; mcSave(); return render() }
   q.hbusy = true; q.herr = ''; render();
   try {
+    const V = mcCachedLesson(q.p.id);
     const r = await mcAI(`You are a MATHCOUNTS coach. Write three hints for this problem, each more helpful than the one before, for a student who is stuck. Never give the final answer or the last computation.
 ${mcFacts(q.p)}
-${mcOff(q.p)}
+${V ? 'Verified answer: ' + V.answer + '\nVerified solution (base every hint on it, so the hints lead the right way):\n' + V.solution.map((x, i) => (i + 1) + '. ' + x).join('\n') : mcOff(q.p)}
 Hint 1: a gentle nudge: what to notice or what the question is really asking.
 Hint 2: the key idea, formula or strategy to use.
 Hint 3: the first steps of the method applied to this problem, stopping well before the answer.
 Reply with ONE JSON object and nothing else: {"hints":["...","...","..."]}
 ${MCSTYLE} Because this is JSON, double every backslash.`, q.p.id);
-    const j = aiJSON(r.text, 'hints'); const h = (Array.isArray(j.hints) ? j.hints : []).map(mcStr).filter(Boolean).slice(0, 3);
+    const j = aiJSON(r.text, 'hints'), off = (V ? [V.answer] : []).concat(q.p.ans || []).filter(a => mcPrep(a).replace(/[^0-9a-zπ√]/g, '').length >= 2 && !(' ' + mcPrep(q.p.text) + ' ').includes(' ' + mcPrep(a) + ' ')); // numbers given in the problem itself are fine
+    // a hint that states the answer is no hint: drop it (and every hint after it)
+    const gives = t => off.some(a => { const x = mcPrep(a); return x && (mcPrep(t).split(/[\s=,;:!?]+/).map(w => w.replace(/^[(]+|[.)]+$/g, '')).some(w => w && mcSame(w, a)) || mcPrep(t).includes('= ' + x)) });
+    const h = []; for (const t of (Array.isArray(j.hints) ? j.hints : []).map(mcStr).filter(Boolean).slice(0, 3)) { if (gives(t)) break; h.push(t) }
     if (!h.length) throw new Error('no hints');
     q.hints = h; q.hi = 1; lsSet(hintKey(q.p.id), h);
   } catch (e) { q.herr = e && e.code ? aiErr(e) : 'Hints could not be written just now. Try again, or ask the tutor.' }
@@ -292,11 +267,31 @@ function mcSelf(ok) { const q = MC.q; if (!q || q.self != 'ask') return; q.self 
 // The automatic check compares values; if the student's answer really matches the printed key, they can say so.
 function mcOverride() { const q = MC.q; if (!q || q.ok !== false || q.over) return; q.over = true; q.ok = true; q.note = 'Marked correct by you after comparing with the official answer.';
   if (!q.rep) { const r = MCS.rec[q.p.id]; if (r) { r[0] = 1 } MCS.seen[q.p.id] = 1; const h = MCS.hist[MCS.hist.length - 1]; if (h && h.id == q.p.id) { h.ok = 1; h.h = 'override' } mcSave() } render() }
+/* "Show the full solution": the verified lesson's worked solution, shortcut and traps, shown under the result. */
+const SOL = {};
+function mcSolution(id) {
+  const p = MCBY[id]; if (!p) return; const s = SOL[id] = SOL[id] && SOL[id].L ? SOL[id] : { open: true };
+  s.open = true; if (s.L || s.busy) return render();
+  const c = mcCachedLesson(id); if (c) { s.L = c; return render() }
+  if (!AI) { s.err = aiNeedsSignIn() ? 'signin' : 'The AI tutor is not connected here, so a solution cannot be written.'; return render() }
+  s.busy = true; s.err = ''; render();
+  mcLesson(p, n => { s.wait = n; render() }).then(L => { s.L = L }, e => { s.err = e && e.code ? aiErr(e) : (e && e.message) || String(e) }).then(() => { s.busy = false; mcCoachCtx(); render() });
+}
+function solutionHTML(p) {
+  const s = SOL[p.id];
+  if (!s || !s.open) return `<button class="btn" onclick="mcSolution('${p.id}')">📝 Show the full solution</button>`;
+  if (s.busy) return `<div class="ban note mt2"><div class="dots-pulse"><i></i></div><p class="mono mt2">${s.wait ? 'Writing the solution and checking every step against the official answer. The first time a problem is opened this takes up to a couple of minutes; after that it opens at once for everyone.' : 'Loading the solution…'}</p></div>`;
+  if (s.err) return `<div class="ban bad mt2">${s.err == 'signin' ? aiGate(true) : `<b>${esc(s.err)}</b>`}<p class="mt2"><button class="btn sm" onclick="SOL_['${p.id}']={};mcSolution('${p.id}')">Try again</button></p></div>`;
+  const X = s.L;
+  return `<div class="ban note mt2"><div class="row"><div class="ov">Full solution</div><span class="sp"></span>${verifiedBadge(X)}</div><ol class="pl-sol">${X.solution.map(x => `<li>${M(x)}</li>`).join('')}</ol>
+    ${X.shortcut ? `<p class="mt2"><b>Faster route:</b> ${M(X.shortcut)}</p>` : ''}${X.traps.length ? `<p class="mt2"><b>Watch out for:</b></p><ul>${X.traps.map(x => `<li>${M(x)}</li>`).join('')}</ul>` : ''}
+    <p class="mt2 t2" style="font-size:14px">Stuck on a step? Ask the tutor, or open the lesson for a step-by-step walkthrough.</p></div>`;
+}
 function resultHTML(q) {
   const p = q.p, off = p.ans ? p.ans.join(' or ') : '';
   const time = `<div class="mono">Your time ${mmss(q.el)} · target ${mmss(q.tt)}${q.rep ? ' · answered before, so not counted again' : q.fast ? ' · fast and correct, so your targets just tightened' : ''}</div>`;
   if (q.self == 'ask') return `<div class="ban note"><b>Your answer: ${esc(q.given)}</b>${p.ak ? '<p>Compare it with the official answer:</p>' + mcAK(p) : `<p>${off ? 'Official answer: <b>' + M(off) + '</b>' : 'There is no official answer on file for this problem.'}</p>`}
-    <div class="row mt2"><button class="btn pri" onclick="mcSelf(true)">I got it right</button><button class="btn" onclick="mcSelf(false)">I got it wrong</button></div></div>`;
+    <div class="row mt2"><button class="btn pri" onclick="mcSelf(true)">I got it right</button><button class="btn" onclick="mcSelf(false)">I got it wrong</button></div></div>${SOL[p.id] && SOL[p.id].open ? solutionHTML(p) : `<p class="mt2">${solutionHTML(p)}</p>`}`;
   return `<div class="ban ${q.ok ? 'ok' : 'bad'}"><b>${q.ok ? 'Correct.' : 'Not quite.'}</b> You wrote <b>${esc(q.given)}</b>${q.ok ? '' : `; the answer is <b>${M(off)}</b>`}${p.unit && p.unit != '$' ? ' ' + esc(unitLabel(p.unit)) : ''}.${q.note ? `<p class="mt2">${esc(q.note)}</p>` : ''}${time}
     ${p.ak ? `<details class="sw mt2"${q.ok ? '' : ' open'}><summary>Official answer key</summary>${mcAK(p)}</details>` : ''}
     ${q.ok === false && !q.over && p.ak ? `<p class="mt2 t2" style="font-size:14px">Does your answer match the official key exactly? <button class="btn sm gh" onclick="mcOverride()">Mark mine correct</button></p>` : ''}</div>`;
@@ -325,7 +320,7 @@ function trainerHTML() {
   let card = `<div class="cite"><b>${esc(mcCite(p))}</b><span class="chip">${esc(p.topic)}</span><span class="chip w">Difficulty ${p.d} of 5</span>${q.retry ? '<span class="chip">Review: not counted again</span>' : ''}${p.round == 'Target' ? '<span class="chip b">Calculator allowed</span>' : ''}</div>${mcImg(p)}`;
   card += answerRow('mcans', q.val, 'mcSubmit()', done, p.unit);
   if (!done) card += `${hintsHTML(q)}${q.herr ? `<p class="mono mt2">${esc(q.herr)}</p>` : ''}<div class="row mt"><button class="btn pri" onclick="mcSubmit()">Submit answer</button>${hintBtn(q)}<button class="btn gh" onclick="mcPick();render()">Skip</button></div>${!AI && aiNeedsSignIn() ? aiGate(true) : ''}`;
-  else card += resultHTML(q) + (q.self == 'ask' ? '' : `<div class="row mt2"><button class="btn" onclick="mcOpenLesson('${p.id}')">📖 Teach me how to solve this problem</button></div>
+  else card += resultHTML(q) + (q.self == 'ask' ? '' : `<div class="row mt2">${SOL[p.id] && SOL[p.id].open ? '' : solutionHTML(p)}<button class="btn" onclick="mcOpenLesson('${p.id}')">📖 Teach me how to solve this problem</button></div>${SOL[p.id] && SOL[p.id].open ? solutionHTML(p) : ''}
     <p class="mt"><button class="btn pri" onclick="mcPick();render();scrollTo(0,0)">Next problem</button></p>`);
   return h + pz(!done && q.paused, `<div class="g g2 mt"><div class="card">${card}</div><div class="card" id="coach">${coachHTML()}</div></div>`);
 }
@@ -360,7 +355,7 @@ function reviewHTML() {
   return `<p class="t2">Every problem keeps your first answer for your stats. Try a missed problem again: if you get it, it moves to "Fixed".</p>
    <div class="tabs mt">${[['missed', 'Still missed'], ['fixed', 'Fixed on review'], ['all', 'Everything answered']].map(([k, n]) => `<button class="${MC.rv == k ? 'on' : ''}" onclick="MC_.rv='${k}';render()">${n}</button>`).join('')}</div>
    <div class="mc-list">${list.length ? list.slice(0, 40).map(([id, r]) => { const p = MCBY[id]; return `<div class="card"><div class="cite"><b>${esc(mcCite(p))}</b><span class="chip">${esc(p.topic)}</span><span class="chip ${r[0] ? 'o' : 'r'}">${r[0] ? 'Right first time' : 'Missed'}</span>${MCS.seen[id] == 1 && !r[0] ? '<span class="chip o">Fixed</span>' : ''}<span class="sp"></span><span class="mono">You wrote ${esc(r[4] || '?')} · ${mmss(r[1])}</span></div>${mcImg(p)}
-     <div class="row mt2"><button class="btn pri" onclick="mcStart('${id}',true)">Try again</button><button class="btn" onclick="mcOpenLesson('${id}')">📖 Teach me</button></div></div>` }).join('') : `<div class="card"><p class="t3">${MC.rv == 'missed' ? 'No missed problems right now. 🎉' : 'Nothing here yet.'}</p></div>`}</div>`;
+     <div class="row mt2"><button class="btn pri" onclick="mcStart('${id}',true)">Try again</button><button class="btn" onclick="mcOpenLesson('${id}')">📖 Teach me</button>${SOL[id] && SOL[id].open ? '' : solutionHTML(p)}</div>${SOL[id] && SOL[id].open ? solutionHTML(p) : ''}</div>` }).join('') : `<div class="card"><p class="t3">${MC.rv == 'missed' ? 'No missed problems right now. 🎉' : 'Nothing here yet.'}</p></div>`}</div>`;
 }
 function libraryHTML() {
   const f = MC.lib, s = f.s.toLowerCase(), r = MCDB.filter(p => mcFilter(f, p) && (!f.d || p.d == +f.d) && (!s || (p.text + ' ' + p.topic + ' ' + mcCite(p)).toLowerCase().includes(s)));
@@ -376,7 +371,7 @@ function libRows(r) {
 function mcLibUp() { const e = $('#mclib'); if (e) e.innerHTML = libRows() }
 
 /* ---------- lessons: "Teach me how to solve this problem" ---------- */
-const lessonKey = id => 'vertex-mc-lesson1:' + id;
+const lessonKey = id => 'vertex-mc-lesson2:' + id; // v2: lessons verified on the server (older unverified copies are not used)
 function lessonPrompt(p, extra) {
   const off = p.ans ? p.ans.join(' or ') : '';
   return `You are an expert MATHCOUNTS coach writing a lesson that teaches a middle-school student how to THINK through one specific competition problem: why each idea works and how to recognize problems like it next time, not just the steps to the answer. Use words a 12-year-old understands.
@@ -417,12 +412,34 @@ function lessonClean(L) {
       return Object.assign({ title: mcStr(st.title), explain: mcStr(st.explain) }, ok ? { check: { q: mcStr(c.q), opts: c.opts.map(o => String(o).trim()), ans: +c.ans, why: mcStr(c.why) } } : {}) }),
     solution: L.solution.map(mcStr), traps: (Array.isArray(L.traps) ? L.traps : []).map(mcStr).filter(Boolean) };
 }
-async function mcLesson(p) {
-  const c = lsGet(lessonKey(p.id)); if (c && c.v == 1 && Array.isArray(c.steps)) return c;
+/* The lesson for a problem, with its full solution. On the site it comes from the server, which writes it once, verifies it
+   (answer settled against the official key or two independent solutions, every step reviewed) and shares it with every
+   student; while that runs the server answers {status:'working'} and the app asks again. */
+const mcCachedLesson = id => { const c = lsGet(lessonKey(id)); return c && c.v == 1 && c.check && Array.isArray(c.solution) ? c : null };
+async function mcLesson(p, onWait) {
+  const c = mcCachedLesson(p.id); if (c) return c;
+  if (AISRV && AISRV.ai) {
+    if (aiNeedsSignIn()) throw { code: 'signin' };
+    for (let k = 0; k < 16; k++) {
+      const t = window.vertexToken ? await vertexToken() : null; if (!t && AISRV.auth) throw { code: 'signin' };
+      let r; try { r = await fetch(API + '/api/mc-lesson', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, t ? { Authorization: 'Bearer ' + t } : {}), body: JSON.stringify({ id: p.id }) }) }
+      catch (e) { throw { code: 'error', message: 'network: the connection to the AI server dropped' } }
+      const j = await r.json().catch(() => null) || {};
+      if (r.status == 401) throw { code: 'signin' };
+      if (r.status == 429) throw { code: 'rate_limited' };
+      if (r.status == 422) throw new Error(j.error);
+      if (!r.ok) throw { code: 'error', status: r.status, message: j.error || (r.status >= 502 ? 'the AI server timed out or is restarting (HTTP ' + r.status + ')' : 'HTTP ' + r.status) };
+      if (j.status == 'ready' && j.lesson) { lsSet(lessonKey(p.id), j.lesson); return j.lesson }
+      if (onWait) onWait(k + 1);
+      await new Promise(res => setTimeout(res, 2000));
+    }
+    throw new Error('Writing and checking this solution is taking unusually long. Try again in a minute.');
+  }
+  // Elsewhere (inside claude.ai) the viewer's own AI writes it here, checked against the official answer.
   let why = '';
   for (let k = 0; k < 2; k++) {
     let L; try { L = aiJSON((await mcAI(lessonPrompt(p, why), p.id)).text) } catch (e) { if (e && e.code) throw e; why = 'it was not valid JSON.'; continue }
-    why = lessonCheck(L, p); if (!why) { const out = lessonClean(L); lsSet(lessonKey(p.id), out); return out }
+    why = lessonCheck(L, p); if (!why) return Object.assign(lessonClean(L), { local: true });
   }
   throw new Error('The AI did not write a usable lesson (' + why + '). Try again.');
 }
@@ -431,7 +448,7 @@ function mcOpenLesson(id) {
   const L = MC.L = { p, phase: 'loading', si: 0, sel: null, checked: false, tries: 0, gaveUp: false, val: '' };
   mcCoach(true); render(); scrollTo(0, 0);
   if (!AI) { L.phase = 'concept'; L.err = aiNeedsSignIn() ? 'signin' : 'The AI tutor is not connected here, so a lesson cannot be written. You can still try the problem below.'; return render() }
-  mcLesson(p).then(x => { if (MC.L !== L) return; L.L = x; L.phase = 'concept'; render() },
+  mcLesson(p, n => { if (MC.L === L) { L.wait = n; render() } }).then(x => { if (MC.L !== L) return; L.L = x; L.phase = 'concept'; render() },
     e => { if (MC.L !== L) return; L.phase = 'concept'; L.err = e && e.code ? aiErr(e) : (e && e.message) || String(e); render() });
 }
 function mcCloseLesson() { MC.L = null; mcCoach(true); render(); scrollTo(0, 0) }
@@ -443,7 +460,7 @@ function mcLReveal() { MC.L.gaveUp = true; render() }
 function mcLNext() { const L = MC.L; L.si++; L.sel = null; L.checked = false; L.tries = 0; L.gaveUp = false; if (L.si >= L.L.steps.length) L.phase = 'solve'; render(); scrollTo(0, 0) }
 function mcLSubmit() {
   const L = MC.L, v = String(($('#mclans') || {}).value || '').trim(); if (!v) return; L.val = v;
-  const p = L.p; L.ok = p.ans ? mcMatch(v, p.ans) : null; L.phase = 'result'; render(); scrollTo(0, 0);
+  const p = L.p, X = L.L; L.ok = p.auto && p.ans ? mcMatch(v, p.ans) : X && X.check ? mcSame(v, X.answer) : null; L.phase = 'result'; render(); scrollTo(0, 0);
 }
 /* "Help me understand": a second, simpler explanation of one part of the lesson, written when the student asks. */
 const HELP = {};
@@ -459,6 +476,13 @@ Explain that part again in a different, simpler way: plain words first, then a t
   h.busy = false; if (MC.L === L) render();
 }
 const helpBtn = (key, what) => { if (!AI) return ''; HELP[key] = what; return `${MC.help[key] && MC.help[key].text ? `<div class="mc-help">${M(MC.help[key].text)}</div>` : ''}<p class="mt2"><button class="btn sm gh" data-k="${esc(key)}" onclick="mcHelp(this.dataset.k)" ${MC.help[key] && MC.help[key].busy ? 'disabled' : ''}>${MC.help[key] && MC.help[key].busy ? 'Explaining…' : MC.help[key] && MC.help[key].text ? 'Explain it another way' : '🤔 Help me understand this'}</button></p>` };
+// What was checked before this lesson was shown.
+function verifiedBadge(X) {
+  const c = X && X.check;
+  if (!c) return '<span class="chip w">Written here by your AI and checked against the official answer only</span>';
+  const ans = c.answer == 'official' ? 'matches the official answer' : c.answer == 'official-confirmed' ? 'matches the official answer, confirmed by an independent solution' : 'two independent solutions agree (no readable answer key)';
+  return `<span class="chip o" title="Before it was shown: the final answer ${ans}; ${c.independent ? 'an AI that never saw the answer solved it the same way; ' : ''}a separate review redid every step and computation.">✓ Verified solution: ${ans}; every step reviewed</span>`;
+}
 function lessonEnd(L) {
   return `<h2 class="mt">The full solution, and why it works</h2><ol class="pl-sol">${L.solution.map(x => `<li>${M(x)}</li>`).join('')}</ol>${helpBtn('sol:' + MC.L.p.id, L.solution.join(' '))}
    ${L.shortcut ? `<div class="ban info mt2"><div class="ov">Faster route</div><p class="ptext mt2">${M(L.shortcut)}</p></div>` : ''}
@@ -469,11 +493,11 @@ function lessonHTML() {
   const L = MC.L, p = L.p, X = L.L;
   let left = '';
   const back = `<button class="btn gh" onclick="mcCloseLesson()">Back</button>`;
-  if (L.phase == 'loading') left = `<div class="tutor-thinking"><div class="dots-pulse"><i></i></div><p class="mono mt2">Writing the lesson for this problem and checking it against the official answer…</p></div>`;
+  if (L.phase == 'loading') left = `<div class="tutor-thinking"><div class="dots-pulse"><i></i></div><p class="mono mt2">${L.wait ? 'Writing the lesson, then checking it: the answer is confirmed against the official key, an independent solution, and a review of every step. The first time a problem is opened this takes up to a couple of minutes; after that it opens at once for everyone.' : 'Loading the lesson for this problem…'}</p></div>`;
   else if (L.phase == 'concept') {
     const prob = `<div class="ban note mt2"><div class="ov">The problem</div>${mcImg(p)}</div>`;
     if (L.err) left = `<div class="pl-stage"><h2>${L.err == 'signin' ? 'Sign in for the lesson' : 'No lesson right now'}</h2>${L.err == 'signin' ? aiGate() : `<p class="t2">${esc(L.err)}</p><button class="btn" onclick="mcOpenLesson('${p.id}')">Try again</button>`}</div>${prob}<div class="row mt"><button class="btn pri" onclick="mcLStart()">Try the problem</button>${back}</div>`;
-    else left = `<div class="pl-stage"><span class="chip b">AI lesson · checked against the official answer</span><h2 class="mt2">What the problem is really asking</h2><div class="ptext mt2">${M(X.goal)}</div>${helpBtn('goal:' + p.id, X.goal)}</div>${prob}
+    else left = `<div class="pl-stage">${verifiedBadge(X)}<h2 class="mt2">What the problem is really asking</h2><div class="ptext mt2">${M(X.goal)}</div>${helpBtn('goal:' + p.id, X.goal)}</div>${prob}
       <h2 class="mt">Your toolkit</h2><p class="t2">Everything this problem uses, and why each one works.</p>
       <div class="pl-tools">${X.tools.map(t => `<div class="pl-tool"><b>${MX(t.name)}</b><div class="ptext">${MX(t.fact)}</div>${t.why ? `<p class="t2">${M(t.why)}</p>` : ''}</div>`).join('')}</div>
       <h2 class="mt">How to find a way in</h2><div class="ptext mt2">${M(X.approach)}</div>
@@ -682,7 +706,7 @@ window.mcClock = () => route == 'mathcounts' && !MC.L && MC.tab == 'trainer' && 
 window.mcClocks = () => MC.q ? [MC.q] : [];
 views.mathcounts = mcView;
 // Handlers used from the page's markup.
-Object.assign(window, { MC_: MC, mcTab, mcPick, mcStart, mcSubmit, mcSelf, mcOverride, mcHint, mcReset, mcLibUp, mcOpenLesson, mcCloseLesson, mcLStart, mcLPick, mcLCheck, mcLRetry, mcLReveal, mcLNext, mcLSubmit, mcHelp, mcPractice, mcPSubmit, mcPSelf, mcPNext,
+Object.assign(window, { MC_: MC, SOL_: SOL, mcSolution, mcTab, mcPick, mcStart, mcSubmit, mcSelf, mcOverride, mcHint, mcReset, mcLibUp, mcOpenLesson, mcCloseLesson, mcLStart, mcLPick, mcLCheck, mcLRetry, mcLReveal, mcLNext, mcLSubmit, mcHelp, mcPractice, mcPSubmit, mcPSelf, mcPNext,
   _mcTest: { mcSame, mcMatch, mcNum, mcPrep } });
 if (location.hash == '#mathcounts') go();
 })();

@@ -128,15 +128,17 @@ async function aiCheck(){
  if(KEY&&geminiKind=='studio')res.geminiModelsAvailable=await geminiModels().catch(e=>'could not list: '+e.message);
  lastCheck={at:Date.now(),res};return res}
 // Sign-in check shared by the AI endpoints. Returns the user (or {} when sign-in is off), or null after sending the error.
-async function gate(req,res){
+async function gate(req,res,count=true){
  if(!KEY&&!GKEY){send(res,503,{error:'Neither GEMINI_API_KEY nor GROQ_API_KEY is set on the server.'});return null}
  if(AUTH_REQUIRED&&(!SB_URL||!SB_KEY)){send(res,503,{error:'AI sign-in is not configured on the server (set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY).'});return null}
  let who={};if(AUTH_REQUIRED){try{who=await verifyUser(req)}catch(e){console.error('Auth check failed:',e.message);send(res,503,{error:'Could not check your sign-in right now. Try again shortly.'});return null}
   if(!who){send(res,401,{error:'Sign in to use the AI tutor.'});return null}}
- if(limited(clientIp(req))||(who.id&&limited('user:'+who.id))){send(res,429,{error:'Too many requests'});return null}
+ if(count&&(limited(clientIp(req))||(who.id&&limited('user:'+who.id)))){send(res,429,{error:'Too many requests'});return null}
  return who}
 async function readJson(req,res,max){let body='';for await(const c of req){body+=c;if(body.length>max){send(res,413,{error:'Too large'});return null}}
  try{return JSON.parse(body||'{}')}catch(e){send(res,400,{error:'Bad JSON'});return null}}
+// MathCounts lessons and full solutions, each verified before use (mc-lessons.js).
+const MCL=require('./mc-lessons.js')({askAI,pubDir:PUB,sbUrl:SB_URL,sbSecret:process.env.SUPABASE_SECRET_KEY||'',modelName:()=>KEY?geminiModel:groqModel});
 const LESSONS=require('./lessons.js')({askAI,dataDir:DATA,sbUrl:SB_URL,sbKey:SB_KEY,sbSecret:process.env.SUPABASE_SECRET_KEY||''});
 http.createServer(async(req,res)=>{const url=req.url.split('?')[0];
  if(url.startsWith('/api/')){const o=req.headers.origin;if(o&&ORIGINS.includes(o)){res.setHeader('Access-Control-Allow-Origin',o);res.setHeader('Vary','Origin');res.setHeader('Access-Control-Allow-Methods','GET, POST, OPTIONS');res.setHeader('Access-Control-Allow-Headers','Content-Type, Authorization')}
@@ -151,6 +153,11 @@ http.createServer(async(req,res)=>{const url=req.url.split('?')[0];
  if(url=='/api/lesson'&&req.method=='POST'){const who=await gate(req,res);if(!who)return;const b=await readJson(req,res,2000);if(!b)return;
   if(!/^20[0-2][0-9][AB][0-9]{1,2}$/.test(String(b.id||'')))return send(res,400,{error:'Bad problem id'});
   try{return send(res,200,await LESSONS.get(b.id,KEY?geminiModel:groqModel))}catch(e){console.error('Lesson failed:',b.id,e.message);return send(res,e.status||502,{error:String(e.message||e)})}}
+ // A MathCounts lesson: ready, or still being written and checked ({status:'working'}: ask again). Asking again does not
+ // count against the rate limit; starting work on a new problem does.
+ if(url=='/api/mc-lesson'&&req.method=='POST'){const who=await gate(req,res,false);if(!who)return;const b=await readJson(req,res,2000);if(!b)return;
+  if(!/^20[0-9]{2}[NSP][ST][0-9]{2}$/.test(String(b.id||'')))return send(res,400,{error:'Bad problem id'});
+  try{return send(res,200,await MCL.get(b.id,25000,()=>!(limited(clientIp(req))||(who.id&&limited('user:'+who.id)))))}catch(e){return send(res,e.status||502,{error:String(e.message||e)})}}
  let f=url=='/'?'/index.html':url;const root=f.startsWith('/data/')?DATA:PUB;const file=path.normalize(path.join(root,f.startsWith('/data/')?f.slice(6):f));
  if(!file.startsWith(root))return send(res,403,{error:'Forbidden'});
  fs.readFile(file,(e,d)=>{if(e)return send(res,404,{error:'Not found'});res.writeHead(200,{'Content-Type':MIME[path.extname(file)]||'application/octet-stream'});res.end(d)})

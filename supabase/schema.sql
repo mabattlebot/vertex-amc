@@ -141,3 +141,16 @@ create policy "own mc progress: insert" on public.mc_progress for insert to auth
 create policy "own mc progress: update" on public.mc_progress for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
 grant select, insert, update on public.mc_progress to authenticated;
 revoke all on public.mc_progress from anon;
+
+-- MathCounts lessons and full solutions, verified by the server before use (mc-lessons.js) and shared by every student.
+-- Written and read only by the server with SUPABASE_SECRET_KEY; no access for site visitors.
+create table if not exists public.mc_lessons (
+  problem_id text primary key check (problem_id ~ '^20[0-9]{2}[NSP][ST][0-9]{2}$'),
+  lesson     jsonb not null,
+  answer     text,
+  version    integer not null default 1,
+  model      text,
+  created_at timestamptz not null default now()
+);
+alter table public.mc_lessons enable row level security;
+revoke all on public.mc_lessons from anon, authenticated;
