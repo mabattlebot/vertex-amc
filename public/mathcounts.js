@@ -260,12 +260,13 @@ function mcSubmit() {
   clkSet(q.clk, false); q.el = clkEl(q.clk); q.given = v; q.phase = 'done'; q.val = v;
   const p = q.p;
   if (p.auto && p.ans) { q.ok = mcMatch(v, p.ans); q.note = q.ok ? formNote(p, v) : ''; const r = mcRecord(p, q.ok, q.el, v, q.hi ? 'hint' + q.hi : ''); q.fast = r.fast; q.rep = !r.counted }
+  if (window.vertexTrack) vertexTrack({ attempt: 1, solved: q.ok ? 1 : 0 }); // usage analytics (analytics.js); a self-checked answer reports "solved" in mcSelf
   else q.self = 'ask'; // the key could not be read reliably: the student compares with the official answer
   mcCoach(); mcCoachCtx(); render();
 }
-function mcSelf(ok) { const q = MC.q; if (!q || q.self != 'ask') return; q.self = 'done'; q.ok = ok; const r = mcRecord(q.p, ok, q.el, q.given, 'self'); q.fast = r.fast; q.rep = !r.counted; mcCoachCtx(); render() }
+function mcSelf(ok) { const q = MC.q; if (!q || q.self != 'ask') return; q.self = 'done'; q.ok = ok; if (ok) if (window.vertexTrack) vertexTrack({ solved: 1 }); const r = mcRecord(q.p, ok, q.el, q.given, 'self'); q.fast = r.fast; q.rep = !r.counted; mcCoachCtx(); render() }
 // The automatic check compares values; if the student's answer really matches the printed key, they can say so.
-function mcOverride() { const q = MC.q; if (!q || q.ok !== false || q.over) return; q.over = true; q.ok = true; q.note = 'Marked correct by you after comparing with the official answer.';
+function mcOverride() { const q = MC.q; if (!q || q.ok !== false || q.over) return; q.over = true; q.ok = true; if (window.vertexTrack) vertexTrack({ solved: 1 }); q.note = 'Marked correct by you after comparing with the official answer.';
   if (!q.rep) { const r = MCS.rec[q.p.id]; if (r) { r[0] = 1 } MCS.seen[q.p.id] = 1; const h = MCS.hist[MCS.hist.length - 1]; if (h && h.id == q.p.id) { h.ok = 1; h.h = 'override' } mcSave() } render() }
 /* "Show the full solution": the verified lesson's worked solution, shortcut and traps, shown under the result. */
 const SOL = {};
@@ -460,7 +461,7 @@ function mcLReveal() { MC.L.gaveUp = true; render() }
 function mcLNext() { const L = MC.L; L.si++; L.sel = null; L.checked = false; L.tries = 0; L.gaveUp = false; if (L.si >= L.L.steps.length) L.phase = 'solve'; render(); scrollTo(0, 0) }
 function mcLSubmit() {
   const L = MC.L, v = String(($('#mclans') || {}).value || '').trim(); if (!v) return; L.val = v;
-  const p = L.p, X = L.L; L.ok = p.auto && p.ans ? mcMatch(v, p.ans) : X && X.check ? mcSame(v, X.answer) : null; L.phase = 'result'; render(); scrollTo(0, 0);
+  const p = L.p, X = L.L; L.ok = p.auto && p.ans ? mcMatch(v, p.ans) : X && X.check ? mcSame(v, X.answer) : null; if (window.vertexTrack) vertexTrack({ attempt: 1, solved: L.ok ? 1 : 0 }); L.phase = 'result'; render(); scrollTo(0, 0);
 }
 /* "Help me understand": a second, simpler explanation of one part of the lesson, written when the student asks. */
 const HELP = {};
@@ -676,14 +677,16 @@ function pracHTML() {
 function mcPSubmit() {
   const L = MC.L, pr = L && L.prac, it = pr && pr.items[pr.i]; if (!it || pr.ph != 'solve') return;
   const v = String(($('#mcpans') || {}).value || '').trim(); if (!v) return; pr.val = v; pr.ph = 'feedback';
+  const track = solved => { if (window.vertexTrack) vertexTrack({ attempt: 1, solved: solved ? 1 : 0 }) };
   if (it.ai) pr.ok = mcSame(v, it.answer);
   else if (it.p.auto && it.p.ans) pr.ok = mcMatch(v, it.p.ans);
-  else { pr.self = 'ask'; return render() }
+  else { pr.self = 'ask'; track(false); return render() }
+  track(pr.ok);
   if (pr.ok) pr.right++;
   if (!it.ai) mcRecord(it.p, pr.ok, 0, v, 'practice');
   mcCoachCtx(); render();
 }
-function mcPSelf(ok) { const pr = MC.L.prac, it = pr.items[pr.i]; pr.self = null; pr.ok = ok; if (ok) pr.right++; mcRecord(it.p, ok, 0, pr.val, 'practice'); mcCoachCtx(); render() }
+function mcPSelf(ok) { const pr = MC.L.prac, it = pr.items[pr.i]; pr.self = null; pr.ok = ok; if (ok) { pr.right++; if (window.vertexTrack) vertexTrack({ solved: 1 }) } mcRecord(it.p, ok, 0, pr.val, 'practice'); mcCoachCtx(); render() }
 function mcPNext() { const pr = MC.L.prac; pr.i++; pr.val = ''; pr.ok = null; pr.self = null; pr.ph = 'solve'; mcCoach(true); render(); scrollTo(0, 0) }
 
 /* ---------- the page ---------- */

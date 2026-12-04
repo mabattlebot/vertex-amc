@@ -72,7 +72,7 @@ details.sw>summary{cursor:pointer;font-weight:600;padding:8px 0}details.sw>summa
 @media (prefers-reduced-motion:no-preference){.pz.on>.pzb{transition:filter .15s}}
 </style>
 <div class="app"><nav class="side" aria-label="Sections"><div class="logo"><i>V</i>Vertex</div>
-<a href="#dashboard" data-r="dashboard">Dashboard</a><a href="#concepts" data-r="concepts">Learn</a><a href="#trainer" data-r="trainer">Trainer</a><a href="#lessons" data-r="lessons">Speed</a><a href="#library" data-r="library">Library</a><a href="#mathcounts" data-r="mathcounts" class="mc-nav">MathCounts</a><a href="#profile" data-r="profile" id="navProfile" class="pf-nav">Sign in</a></nav>
+<a href="#dashboard" data-r="dashboard">Dashboard</a><a href="#activity" data-r="activity">Activity</a><a href="#concepts" data-r="concepts">Learn</a><a href="#trainer" data-r="trainer">Trainer</a><a href="#lessons" data-r="lessons">Speed</a><a href="#library" data-r="library">Library</a><a href="#mathcounts" data-r="mathcounts" class="mc-nav">MathCounts</a><a href="#profile" data-r="profile" id="navProfile" class="pf-nav">Sign in</a></nav>
 <main id="main"></main></div>
 <script src="config.js"></script>
 <script>
@@ -3235,6 +3235,7 @@ function choose(i){if(!Q||Q.phase!='solve'||Q.paused)return;Q.sel=i;document.que
 function submitQ(){if(!Q||Q.sel==null||Q.phase!='solve'||Q.paused)return;clkSet(Q.clk,false);Q.el=clkEl(Q.clk);const ans=ansOf(Q.p);
  if(ans==null){Q.unk=true;S.seen[Q.p.id]=S.seen[Q.p.id]||3}else{Q.ok=Q.sel===ans;const r=record(Q.p,Q.ok,Q.el);Q.fast=r.fast;Q.rep=!r.counted;S.seen[Q.p.id]=Q.ok?1:2}
  if(window.onVertexAttempt)onVertexAttempt({problem_id:Q.p.id,choice:L5[Q.sel],correct:ans==null?null:Q.ok,seconds:Math.round(Q.el)});
+ if(window.vertexTrack)vertexTrack({attempt:1,solved:ans!=null&&Q.ok?1:0}); // usage analytics (analytics.js)
  Q.phase=Q.needWhy?'explain':'feedback';CO.reveal=true;setCoachCtx();save();render()}
 const repNote=()=>Q.rep?`<div class="mono">You answered this problem before, so it was not counted again in your stats.</div>`:'';
 const resultBan=()=>{const p=Q.p,ans=ansOf(p);if(Q.unk)return `<div class="ban note"><b>Recorded: (${L5[Q.sel]}).</b> The answer key for the ${p.year} ${p.contest} has not been added yet, so this problem cannot be graded automatically. <div class="mono">Your time ${mmss(Q.el)} · target ${mmss(Q.tt)}</div><div class="mt2">${aopsLink(p)}</div></div>`;
@@ -3444,7 +3445,7 @@ function plStepNext(){PL.si++;PL.sel=null;PL.checked=false;PL.tries=0;PL.gaveUp=
 /* Phase: solve — the student attempts the real problem themselves, no help beyond what the
    steps already taught; then phase: result shows whether they got it and the full solution. */
 function plPickMain(i){if(PL.mainChecked)return;PL.mainSel=i;document.querySelectorAll('.ch').forEach(b=>b.classList.toggle('sel',+b.dataset.i===i));const s=$('#mainsub');if(s)s.disabled=false}
-function plSubmitMain(){if(PL.mainSel==null)return;PL.mainChecked=true;PL.phase='result';render();window.scrollTo(0,0)}
+function plSubmitMain(){if(PL.mainSel==null||PL.mainChecked)return;PL.mainChecked=true;if(window.vertexTrack)vertexTrack({attempt:1,solved:PL.mainSel===ansOf(PL.p)?1:0});PL.phase='result';render();window.scrollTo(0,0)}
 
 function probLessonHTML(){
  const p=PL.p;if(!p)return '';
@@ -3707,7 +3708,7 @@ function pracHTML(){const pr=PL.prac,ai=pr.kind=='ai',other=ai?'amc':'ai';
  else if(!ai)h+=`<p class="t2 mt2">${aopsLink(q)}${AI?' · or ask your tutor to walk through it.':''}</p>`;
  return h+`<div class="row mt"><button class="btn pri" onclick="pracNext()">${pr.i<n-1?'Next problem →':'Finish'}</button></div>`}
 function pracPick(i){const pr=PL.prac;if(!pr||pr.ph!='solve')return;pr.sel=i;document.querySelectorAll('.ch').forEach(b=>b.classList.toggle('sel',+b.dataset.i===i));const s=$('#plsub');if(s)s.disabled=false}
-function pracSubmit(){const pr=PL.prac,it=pr&&pr.items[pr.i];if(!it||pr.sel==null||pr.ph!='solve')return;pr.ph='feedback';if(pr.sel===pAns(it))pr.right++;setCoachCtx();render()}
+function pracSubmit(){const pr=PL.prac,it=pr&&pr.items[pr.i];if(!it||pr.sel==null||pr.ph!='solve')return;pr.ph='feedback';if(pr.sel===pAns(it))pr.right++;if(window.vertexTrack)vertexTrack({attempt:1,solved:pr.sel===pAns(it)?1:0});setCoachCtx();render()}
 function pracNext(){const pr=PL.prac;if(!pr)return;pr.i++;pr.sel=null;pr.ph='solve';setCoach('problLesson');render();window.scrollTo(0,0)}
 function closeProbLesson(){PL={};route=prevRoute||'trainer';render();window.scrollTo(0,0)}
 let prevRoute='trainer';
@@ -3833,7 +3834,7 @@ function slOpen(i,fresh){slStash();const sv=SLS[i];delete SLS[i];SL=!fresh&&sv?t
 function slCheck(){const st=SL.g.steps[SL.si],v=num(($('#slin')||{}).value);if(isNaN(v))return;if(Math.abs(v-st.ans)<1e-6){SL.done.push({ok:true});SL.si++;SL.tries=0;SL.msg=''}else if(++SL.tries>=2){SL.done.push({ok:false});SL.si++;SL.tries=0;SL.msg=''}else SL.msg='Not yet. Read the question once more and try again.';
  if(SL.si>=SL.g.steps.length)SL.phase='guided-done';save();render()}
 function slSolo(){SL.solo=SP[SL.i].gen();SL.phase='solo';SL.clk=clkNew();SL.paused=false;SL.tt=60;SL.tl='goal';SL.res=null;save();render()}
-function slSoloCheck(){if(SL.paused||SL.res)return;const v=num(($('#slsolo')||{}).value);if(isNaN(v))return;clkSet(SL.clk,false);const el=clkEl(SL.clk),ok=Math.abs(v-SL.solo.ans)<1e-6;SL.res={ok,el};SL.nSolo=(SL.nSolo||0)+1;if(ok)S.speed[SL.i]=Math.min(S.speed[SL.i]||1e9,Math.round(el));save();render()}
+function slSoloCheck(){if(SL.paused||SL.res)return;const v=num(($('#slsolo')||{}).value);if(isNaN(v))return;clkSet(SL.clk,false);const el=clkEl(SL.clk),ok=Math.abs(v-SL.solo.ans)<1e-6;SL.res={ok,el};if(window.vertexTrack)vertexTrack({attempt:1,solved:ok?1:0});SL.nSolo=(SL.nSolo||0)+1;if(ok)S.speed[SL.i]=Math.min(S.speed[SL.i]||1e9,Math.round(el));save();render()}
 /* ---------- guided shortcuts: after a couple of warm-ups, real AMC 10 problems that need the shortcut ---------- */
 const SL_WARMUPS=2; // timed made-up questions before moving to real problems
 const realOf=i=>(SPREAL[SP[i].n]||[]).map(byId).filter(Boolean).sort((a,b)=>a.d-b.d||a.year-b.year||a.number-b.number);
@@ -3841,7 +3842,7 @@ function slReal(k){const R=realOf(SL.i);if(!R.length)return;SL.phase='real';SL.r
 function slRealPick(j){if(SL.rres||SL.paused)return;SL.rsel=j;save();render()}
 function slRealCheck(){if(SL.rres||SL.rsel==null||SL.paused)return;clkSet(SL.clk,false);const p=realOf(SL.i)[SL.ri],el=clkEl(SL.clk),ans=ansOf(p),ok=ans!=null&&SL.rsel===ans;let rep=false;
  if(ans==null)S.seen[p.id]=S.seen[p.id]||3;else{rep=!record(p,ok,el).counted;S.seen[p.id]=ok?1:2;if(ok)S.speed[SL.i]=Math.min(S.speed[SL.i]||1e9,Math.round(el))}
- if(window.onVertexAttempt)onVertexAttempt({problem_id:p.id,choice:L5[SL.rsel],correct:ans==null?null:ok,seconds:Math.round(el)});
+ if(window.onVertexAttempt)onVertexAttempt({problem_id:p.id,choice:L5[SL.rsel],correct:ans==null?null:ok,seconds:Math.round(el)});if(window.vertexTrack)vertexTrack({attempt:1,solved:ok?1:0});
  SL.rres={ok,el,ans,rep};save();render()}
 function soloNext(){const R=realOf(SL.i),next=SL.i<SP.length-1?`<button class="btn gh" onclick="slOpen(${SL.i+1});window.scrollTo(0,0)">Next shortcut</button>`:'';
  if(!R.length)return `<div class="row mt"><button class="btn pri" onclick="slSolo()">Another one</button><button class="btn" onclick="slOpen(${SL.i},1)">Guided steps again</button>${next}</div><p class="t2 mt2">No real AMC 10 problem in this library is a clean fit for this shortcut yet, so practice uses new numbers.</p>`;
@@ -3932,5 +3933,6 @@ addEventListener('hashchange',go);go();
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js" crossorigin="anonymous"></script>
 <script src="cloud.js"></script>
 <script src="mc-answer.js"></script>
+<script src="analytics.js"></script>
 <script src="mathcounts.js"></script>
 </body></html>
