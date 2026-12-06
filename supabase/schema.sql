@@ -154,3 +154,54 @@ create table if not exists public.mc_lessons (
 );
 alter table public.mc_lessons enable row level security;
 revoke all on public.mc_lessons from anon, authenticated;
+
+-- Usage analytics (public/analytics.js). One row per session on one device: when it started, when the user was last
+-- active in it, the seconds they were actually active (page visible and used in the last 2 minutes), split by AMC and
+-- MathCounts, and the problems answered and answered correctly. A session ends after 30 minutes away, when the
+-- day changes (so daily totals stay exact), or when the user signs out. Each user can read and write only their own rows;
+-- every device writes its own sessions, so totals combine all devices.
+create table if not exists public.usage_sessions (
+  id                 uuid primary key,
+  user_id            uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  started_at         timestamptz not null,
+  last_seen_at       timestamptz not null,
+  day                date not null,                 -- the user's local date when the session started
+  active_seconds     integer not null default 0 check (active_seconds between 0 and 86400),
+  amc_seconds        integer not null default 0 check (amc_seconds between 0 and 86400),
+  mc_seconds         integer not null default 0 check (mc_seconds between 0 and 86400),
+  problems_attempted integer not null default 0 check (problems_attempted between 0 and 5000),
+  problems_completed integer not null default 0 check (problems_completed between 0 and 5000),
+  device             text check (char_length(device) <= 60),
+  updated_at         timestamptz not null default now(),
+  check (last_seen_at >= started_at),
+  check (problems_completed <= problems_attempted)
+);
+create index if not exists usage_sessions_user_time on public.usage_sessions (user_id, started_at desc);
+create index if not exists usage_sessions_user_day on public.usage_sessions (user_id, day);
+alter table public.usage_sessions enable row level security;
+drop policy if exists "own usage: read"   on public.usage_sessions;
+drop policy if exists "own usage: insert" on public.usage_sessions;
+drop policy if exists "own usage: update" on public.usage_sessions;
+drop policy if exists "own usage: delete" on public.usage_sessions;
+create policy "own usage: read"   on public.usage_sessions for select to authenticated using (user_id = auth.uid());
+create policy "own usage: insert" on public.usage_sessions for insert to authenticated with check (user_id = auth.uid());
+create policy "own usage: update" on public.usage_sessions for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+create policy "own usage: delete" on public.usage_sessions for delete to authenticated using (user_id = auth.uid());
+grant select, insert, update, delete on public.usage_sessions to authenticated;
+revoke all on public.usage_sessions from anon;
+
+-- Daily totals for the signed-in user (all devices), for the Activity dashboard. Runs with the caller's rights, so row
+-- level security still limits it to their own sessions.
+create or replace function public.usage_by_day(since date default null)
+returns table (day date, active_seconds bigint, amc_seconds bigint, mc_seconds bigint, problems_attempted bigint,
+               problems_completed bigint, sessions bigint, last_seen_at timestamptz)
+language sql stable security invoker set search_path = ''
+as $$
+  select s.day, sum(s.active_seconds), sum(s.amc_seconds), sum(s.mc_seconds), sum(s.problems_attempted),
+         sum(s.problems_completed), count(*), max(s.last_seen_at)
+  from public.usage_sessions s
+  where s.user_id = auth.uid() and (since is null or s.day >= since)
+  group by s.day order by s.day
+$$;
+revoke execute on function public.usage_by_day(date) from public, anon;
+grant execute on function public.usage_by_day(date) to authenticated;

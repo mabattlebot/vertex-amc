@@ -122,6 +122,7 @@
     window.vertexUser = P.user ? { id: P.user.id } : null;
     if (window.onVertexAuth) onVertexAuth();
     if (window.onMcAuth) onMcAuth();
+    if (window.onUsageAuth) onUsageAuth();
     if (P.user && window.vertexReturn && route === 'profile') { const r = window.vertexReturn; window.vertexReturn = null; location.hash = r; }
   }
   // The AI server checks this token with Supabase on every request. getSession refreshes it when it is about to expire.
