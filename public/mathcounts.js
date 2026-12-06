@@ -10,7 +10,7 @@
 (function () {
 const MCKEY = uid => 'vertex-mc1:' + uid;
 let MCDB = null, MCBY = {}, MCLOAD = null, MCUID = null;
-const mcBlank = () => ({ v: 1, rec: {}, seen: {}, ad: 2, adAt: 0, hist: [], live: null });
+const mcBlank = () => ({ v: 1, rec: {}, seen: {}, ad: 2, adAt: 0, hist: [], live: null, resetAt: 0 });
 let MCS = mcBlank();
 // UI state. q = the trainer's problem; L = an open lesson.
 const MC = { tab: 'overview', f: { comp: '', y: '', r: '', t: '', d: 'adaptive' }, q: null, lib: { comp: '', y: '', r: '', t: '', d: '', s: '', n: 12 },
@@ -71,54 +71,140 @@ function mcMerge(a, b) {
   a.hist.sort((x, y) => x.t - y.t); if (a.hist.length > 600) a.hist = a.hist.slice(-600);
   if ((+b.adAt || 0) > (+a.adAt || 0)) { a.ad = b.ad; a.adAt = b.adAt }
   if (((b.live && +b.live.at) || 0) > ((a.live && +a.live.at) || 0)) a.live = b.live;
+  // A reset on any device wins over older answers from every copy.
+  a.resetAt = Math.max(+a.resetAt || 0, +b.resetAt || 0);
+  if (a.resetAt) {
+    for (const [id, r] of Object.entries(a.rec)) if (!Array.isArray(r) || (+r[3] || 0) < a.resetAt) delete a.rec[id];
+    a.hist = a.hist.filter(h => h && (+h.t || 0) >= a.resetAt);
+    const after = new Set(a.hist.map(h => h.id)); for (const id of Object.keys(a.seen)) if (!after.has(id)) delete a.seen[id];
+    if ((+a.adAt || 0) < a.resetAt) { a.ad = 2; a.adAt = a.resetAt }
+  }
   return a;
 }
+/* ---------- syncing with the account (table mc_progress, one row per user) ----------
+   Rules that keep work from being lost:
+   - Every change is written to this browser first, and marked "not yet in the account" (a flag that survives reloads).
+   - A sync reads the account's copy, merges it in (answers and history are only ever added), and, if this browser has
+     anything the account lacks, writes the merged copy back ONLY IF nobody else wrote in between (the row's updated_at
+     must still be the one just read). If another tab or device did write, it reads again and merges again, so two places
+     saving at once can never erase each other's answers.
+   - A failed load or save is retried (after 5 s, then 10, 20, 40, 60 s ...), and again when the connection comes back or
+     the page is shown again, until it succeeds. An expired sign-in is refreshed and the request repeated.
+   - Until the account's copy has been read, the page says so: progress that has not loaded is never shown as "no progress".
+   - When the page is hidden or closed with unsaved work, one last conditional write is sent; if it cannot be sent, the
+     work stays in this browser and is merged in on the next visit. */
+const UNSYNCED = uid => 'vertex-mc1-unsynced:' + uid;
+const SYNC = { loaded: false, state: 'idle', err: '', dirty: false, gen: 0, ver: null, tries: 0, retry: null, timer: null, token: null, busy: null, at: 0 };
+function mcLocalSave() {
+  if (!MCUID) return;
+  try { localStorage.setItem(MCKEY(MCUID), JSON.stringify(MCS)); MC.noLocal = false } catch (e) { MC.noLocal = true }
+}
 function mcSave() {
-  if (!MCUID) return; MCS.live = mcLive();
-  try { localStorage.setItem(MCKEY(MCUID), JSON.stringify(MCS)) } catch (e) {}
-  clearTimeout(MC.pt); MC.pt = setTimeout(mcPush, 1500);
+  if (!MCUID) return; MCS.live = mcLive(); mcLocalSave();
+  SYNC.dirty = true; SYNC.gen++; try { localStorage.setItem(UNSYNCED(MCUID), String(now())) } catch (e) {}
+  clearTimeout(SYNC.timer); SYNC.timer = setTimeout(mcSync, 1500);
 }
-let mcChain = Promise.resolve();
-function mcPush() {
-  const sb = window.vertexSupabase, uid = MCUID; if (!sb || !uid) return mcChain;
-  return mcChain = mcChain.then(async () => {
-    const { data, error } = await sb.from('mc_progress').select('state').eq('user_id', uid).maybeSingle();
-    if (error) throw error;
-    if (MCUID !== uid) return;
-    if (data && data.state) MCS = mcMerge(MCS, data.state);
-    const r = await sb.from('mc_progress').upsert({ user_id: uid, state: MCS, updated_at: new Date().toISOString() });
-    if (r.error) throw r.error;
-    MC.sync = 'Saved to your account'; try { localStorage.setItem(MCKEY(uid), JSON.stringify(MCS)) } catch (e) {}
-  }).catch(e => { MC.sync = /mc_progress/.test(e.message || '') ? 'Saved in this browser only. (Cloud saving needs the mc_progress table from supabase/schema.sql.)' : 'Saved in this browser only: ' + (e.message || e); console.warn('MathCounts sync:', e) });
+const authFailed = e => e && (e.code == 'PGRST301' || e.code == 'PGRST303' || /jwt|expired|401|unauthor/i.test((e.code || '') + ' ' + (e.message || '')));
+// Run one query; if the sign-in has expired, refresh it once and run the query again.
+async function q(fn) {
+  let r = await fn();
+  if (r.error && authFailed(r.error)) { try { await window.vertexSupabase.auth.refreshSession() } catch (e) {} r = await fn() }
+  return r;
 }
-async function mcPull() {
+// Does this copy hold answers the account's copy lacks? (Covers work saved before the "unsynced" flag existed.)
+const hasMore = (mine, theirs) => { theirs = mcFix(theirs); return Object.keys(mine.rec).some(id => !theirs.rec[id]) || mine.hist.length > theirs.hist.length || (+mine.resetAt || 0) > (+theirs.resetAt || 0) };
+async function syncOnce() {
   const sb = window.vertexSupabase, uid = MCUID; if (!sb || !uid) return;
-  const { data, error } = await sb.from('mc_progress').select('state').eq('user_id', uid).maybeSingle();
-  if (error) { MC.sync = /mc_progress/.test(error.message || '') ? 'Saved in this browser only. (Cloud saving needs the mc_progress table from supabase/schema.sql.)' : 'Could not load your saved MathCounts progress.'; return }
-  if (MCUID !== uid || !data || !data.state) return;
-  // Only answers, stats and history are merged in here. What is on screen (tab, problem, lesson) is never changed by a
-  // background sync: that would move the student without them asking. The saved position is used only when the
-  // section first opens (mcRestore, before the student has clicked anything).
-  const before = JSON.stringify(MCS); MCS = mcMerge(MCS, data.state);
-  if (JSON.stringify(MCS) !== before) { try { localStorage.setItem(MCKEY(uid), JSON.stringify(MCS)) } catch (e) {} if (route == 'mathcounts' && !(MC.q && MC.q.phase == 'solve') && !MC.L) mcRerender() }
+  for (let round = 0; round < 5; round++) {
+    const gen = SYNC.gen;
+    const rd = await q(() => sb.from('mc_progress').select('state, updated_at').eq('user_id', uid).maybeSingle());
+    if (rd.error) throw rd.error;
+    if (MCUID !== uid) return;
+    const theirs = rd.data && rd.data.state;
+    if (theirs) { const before = JSON.stringify(MCS); MCS = mcMerge(MCS, theirs); if (JSON.stringify(MCS) !== before) SYNC.changed = true }
+    SYNC.loaded = true; SYNC.ver = rd.data ? rd.data.updated_at : null; mcLocalSave();
+    if (!SYNC.dirty && theirs && !hasMore(MCS, theirs)) return; // the account already has everything
+    const body = { state: MCS, updated_at: new Date().toISOString() };
+    const wr = rd.data
+      ? await q(() => sb.from('mc_progress').update(body).eq('user_id', uid).eq('updated_at', rd.data.updated_at).select('updated_at'))
+      : await q(() => sb.from('mc_progress').insert(Object.assign({ user_id: uid }, body)).select('updated_at'));
+    if (wr.error) { if (wr.error.code == '23505') continue; throw wr.error } // another device created the row first: read again
+    if (!wr.data || !wr.data.length) continue;                               // another device wrote in between: read again, merge again
+    SYNC.ver = wr.data[0].updated_at;
+    if (SYNC.gen === gen) { SYNC.dirty = false; try { localStorage.removeItem(UNSYNCED(uid)) } catch (e) {} }
+    else continue;                                                           // more answers came in meanwhile: save those too
+    return;
+  }
+  throw new Error('your progress kept changing on another device while saving');
 }
+// One sync at a time; a request made while one runs is folded into a follow-up run.
+function mcSync() {
+  if (!MCUID || !window.vertexSupabase) return Promise.resolve();
+  if (SYNC.busy) { SYNC.again = true; return SYNC.busy }
+  clearTimeout(SYNC.timer); clearTimeout(SYNC.retry);
+  const uid = MCUID; SYNC.state = SYNC.loaded ? 'saving' : 'loading'; SYNC.changed = false;
+  SYNC.busy = syncOnce().then(() => {
+    SYNC.state = 'ok'; SYNC.err = ''; SYNC.tries = 0; SYNC.at = now();
+    if (window.vertexToken) vertexToken().then(t => { SYNC.token = t }).catch(() => {});
+  }, e => {
+    SYNC.state = 'error'; SYNC.tries++;
+    const m = (e && e.message) || String(e);
+    SYNC.err = /mc_progress/.test(m) && /exist|schema|relation/.test(m) ? 'the database is missing the mc_progress table (run supabase/schema.sql)' : authFailed(e) ? 'your sign-in needs to be refreshed' : /fetch|network|load failed/i.test(m) ? 'no connection to the server' : m;
+    console.warn('MathCounts sync failed (will retry):', e);
+    const wait = [5, 10, 20, 40, 60][Math.min(SYNC.tries - 1, 4)] * 1000;
+    SYNC.retry = setTimeout(mcSync, wait); SYNC.retryAt = now() + wait;
+  }).then(() => {
+    const again = SYNC.again; SYNC.busy = null; SYNC.again = false;
+    if (MCUID !== uid) return;
+    if (SYNC.changed || SYNC.state == 'error' || !MC.synced) { MC.synced = true; mcRestore(); }
+    mcRerender();
+    if (again || (SYNC.dirty && SYNC.state == 'ok')) mcSync();
+  });
+  mcRerender();
+  return SYNC.busy;
+}
+// What the student sees about saving: shown at the top of the section whenever something is not right yet.
+function syncBanner() {
+  if (!MCUID || (SYNC.loaded && SYNC.state != 'error')) return '';
+  if (SYNC.state != 'error') return `<div class="ban note mt2"><span class="mono">Loading your saved progress…</span></div>`;
+  const secs = Math.max(1, Math.round((SYNC.retryAt - now()) / 1000));
+  return `<div class="ban bad mt2"><b>${SYNC.loaded ? 'Your latest answers are not in your account yet.' : 'Your saved progress has not loaded yet.'}</b>
+    <p>The server could not be reached (${esc(SYNC.err)}). ${SYNC.loaded ? '' : 'What you see may be missing earlier work; nothing has been lost. '}${MC.noLocal ? '<b>This browser is not letting the site save on this device</b> (this can happen inside an embedded page), so keep this tab open until it reconnects. ' : 'Your answers are kept on this device and will be added to your account automatically. '}Trying again in about ${secs} s.</p>
+    <button class="btn sm" onclick="mcSyncNow()">Try again now</button></div>`;
+}
+const syncLine = () => SYNC.state == 'error' ? 'Not saved to your account yet: retrying.' : SYNC.state == 'loading' ? 'Loading your saved progress…' : SYNC.state == 'saving' ? 'Saving…' : SYNC.dirty ? 'Saving…' : SYNC.at ? 'Saved to your account' : '';
+function mcSyncNow() { SYNC.tries = 0; mcSync() }
 // Called by cloud.js whenever the signed-in user is known or changes.
 window.onMcAuth = function () {
   const uid = window.vertexUser ? window.vertexUser.id : null;
   if (uid !== MCUID) {
-    MCUID = uid; MC.q = null; MC.L = null; MC.sync = ''; MC.touched = false; MC.restored = null;
+    if (MCUID && SYNC.dirty) finalSave(); // leaving an account with unsaved work: try once more (it also stays on this device)
+    MCUID = uid; MC.q = null; MC.L = null; MC.touched = false; MC.restored = null; MC.synced = false;
+    Object.assign(SYNC, { loaded: false, state: 'idle', err: '', dirty: false, ver: null, tries: 0, at: 0 }); clearTimeout(SYNC.retry); clearTimeout(SYNC.timer);
     MCS = uid ? mcFix(mcLoadLocal(uid)) : mcBlank();
+    if (uid) { try { SYNC.dirty = !!localStorage.getItem(UNSYNCED(uid)) } catch (e) {} }
     // Resume where the student left off (this browser's copy, then the account's), unless they have already started clicking.
-    if (uid) mcData().then(() => { mcRestore(); return mcPull() }).then(() => { if (MCUID === uid) { mcRestore(); mcRerender(); mcPush() } });
-  }
+    if (uid) mcData().then(() => { mcRestore(); mcSync() });
+  } else if (uid && SYNC.state == 'error') mcSync(); // signed in again or the sign-in was refreshed: retry now
   mcRerender();
 };
-// Coming back to the page refreshes stats from the account at most once a minute; it never changes the tab or problem.
-let mcPulled = 0;
-addEventListener('focus', () => { if (MCUID && route == 'mathcounts' && now() - mcPulled > 60000) { mcPulled = now(); mcPull() } });
+// Coming back to the page or reconnecting: sync (at most every 20 s unless something is waiting). Never changes the tab or problem.
+const kick = force => { if (MCUID && (force || SYNC.dirty || SYNC.state == 'error' || now() - SYNC.at > 20000)) mcSync() };
+addEventListener('focus', () => kick(false));
+addEventListener('online', () => kick(true));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState == 'visible') kick(false); else if (SYNC.dirty) finalSave() });
 // Any click or key press in the section means the student has taken over: the saved position is not applied after that.
 ['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, e => { if (route == 'mathcounts' && e.target.closest && e.target.closest('#main')) MC.touched = true }, true));
-addEventListener('pagehide', () => { if (MCUID) { MCS.live = mcLive(); try { localStorage.setItem(MCKEY(MCUID), JSON.stringify(MCS)) } catch (e) {} } });
+// Last chance when the page goes away: save on this device, and send one conditional write that the browser completes
+// even after the page has closed. If someone else wrote meanwhile it changes nothing, and the work is merged next visit.
+function finalSave() {
+  if (!MCUID) return; MCS.live = mcLive(); mcLocalSave();
+  const C = window.VERTEX_SUPABASE || {}; if (!SYNC.dirty || !SYNC.ver || !SYNC.token || !C.url) return;
+  const body = JSON.stringify({ state: MCS, updated_at: new Date().toISOString() }); if (body.length > 60000) return; // over the browser's limit for this kind of request
+  try { fetch(`${C.url}/rest/v1/mc_progress?user_id=eq.${encodeURIComponent(MCUID)}&updated_at=eq.${encodeURIComponent(SYNC.ver)}`, { method: 'PATCH', keepalive: true,
+    headers: { apikey: C.key, Authorization: 'Bearer ' + SYNC.token, 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body }).catch(() => {}) } catch (e) {}
+}
+addEventListener('pagehide', finalSave);
 function mcRerender() { if (route != 'mathcounts') return; const ae = document.activeElement; if (ae && /TEXTAREA|INPUT/.test(ae.tagName) && ae.id != 'askq') return; render() }
 
 function mcStats() {
@@ -343,12 +429,11 @@ function overviewHTML() {
   <div class="card"><h3>Target times</h3><p class="t2" style="font-size:14px">They shrink 2% each time you answer correctly under target.</p>${[['Sprint, easy', 'Sprint', 1], ['Sprint, hard', 'Sprint', 5], ['Target, hard', 'Target', 5]].map(([n, r, d]) => `<div class="row mt2"><span style="width:110px">${n}</span><span class="sp"></span><span class="mono">${mmss(mcTarget({ round: r, d }))}</span></div>`).join('')}
    <h3 class="mt">Accuracy by round</h3>${['Sprint', 'Target'].map(r => s.rounds[r].n ? bar(r, s.rounds[r]) : `<p class="t3 mt2">${r}: no problems yet</p>`).join('')}
    <h3 class="mt">Accuracy by topic</h3>${Object.keys(s.topics).length ? Object.entries(s.topics).sort((a, b) => b[1].n - a[1].n).map(([k, t]) => bar(k, t)).join('') : '<p class="t3">Solve a few problems to see strengths and weak spots.</p>'}
-   <p class="mono mt">${esc(MC.sync || '')}</p></div></div>
+   <p class="mono mt">${esc(syncLine())}</p></div></div>
   <p class="mt"><button class="btn gh" onclick="mcReset(this)">Reset MathCounts progress</button></p>`;
 }
 function mcReset(b) { if (!b.dataset.s) { b.dataset.s = 1; b.textContent = 'Click again to reset MathCounts progress (AMC progress is not touched)'; return }
-  MCS = mcBlank(); MC.q = null; MC.L = null; try { localStorage.setItem(MCKEY(MCUID), JSON.stringify(MCS)) } catch (e) {}
-  const sb = window.vertexSupabase; if (sb && MCUID) sb.from('mc_progress').upsert({ user_id: MCUID, state: MCS, updated_at: new Date().toISOString() }).then(() => {}); render() }
+  MCS = Object.assign(mcBlank(), { resetAt: now(), adAt: now() }); MC.q = null; MC.L = null; mcSave(); render() }
 function reviewHTML() {
   const all = Object.entries(MCS.rec).filter(([id]) => MCBY[id]).sort((a, b) => b[1][3] - a[1][3]);
   const list = MC.rv == 'missed' ? all.filter(([id, r]) => !r[0] && MCS.seen[id] != 1) : MC.rv == 'fixed' ? all.filter(([id, r]) => !r[0] && MCS.seen[id] == 1) : all;
@@ -695,18 +780,20 @@ function mcView() {
     <p class="t2 mt2">Over 1,700 real MATHCOUNTS State and National problems from 2000 to 2025, with adaptive difficulty, official answers, an AI tutor, step-by-step lessons and practice sets. It keeps its own progress, separate from your AMC work.</p>
     <div class="row mt"><button class="btn pri" onclick="aiSignIn('signin')">Sign in</button><button class="btn" onclick="aiSignIn('signup')">Create a free account</button></div></div>`;
   if (!MCDB) { mcData(); return head + `<h1>MathCounts Trainer</h1><div class="card mt">${MC.dataErr ? `<p>The MathCounts problems could not be loaded (${esc(MC.dataErr)}).</p><button class="btn" onclick="MC_.dataErr='';render()">Try again</button>` : '<div class="tutor-thinking"><div class="dots-pulse"><i></i></div><p class="mono mt2">Loading the MathCounts problems…</p></div>'}</div>` }
-  if (MC.L) { mcCoach(); return lessonHTML() }
+  if (MC.L) { mcCoach(); return syncBanner() + lessonHTML() }
   if (MC.tab == 'trainer' && !MC.q && !MC.empty) mcPick();
   if (MC.tab == 'trainer') mcCoach();
   const tabs = `<div class="tabs mc-tabs" role="tablist">${[['overview', 'Overview'], ['trainer', 'Trainer'], ['review', 'Review mistakes'], ['library', 'All problems']].map(([k, n]) => `<button role="tab" aria-selected="${MC.tab == k}" class="${MC.tab == k ? 'on' : ''}" onclick="mcTab('${k}')">${n}</button>`).join('')}</div>`;
   const body = MC.tab == 'trainer' ? trainerHTML() : MC.tab == 'review' ? reviewHTML() : MC.tab == 'library' ? libraryHTML() : overviewHTML();
-  return head + `<h1>MathCounts Trainer</h1>${tabs}<div class="mt">${body}</div>`;
+  return head + `<h1>MathCounts Trainer</h1>${syncBanner()}${tabs}<div class="mt">${body}</div>`;
 }
 window.mcClock = () => route == 'mathcounts' && !MC.L && MC.tab == 'trainer' && MC.q && MC.q.phase == 'solve' ? MC.q : null;
 window.mcClocks = () => MC.q ? [MC.q] : [];
 views.mathcounts = mcView;
 // Handlers used from the page's markup.
-Object.assign(window, { MC_: MC, SOL_: SOL, mcSolution, mcTab, mcPick, mcStart, mcSubmit, mcSelf, mcOverride, mcHint, mcReset, mcLibUp, mcOpenLesson, mcCloseLesson, mcLStart, mcLPick, mcLCheck, mcLRetry, mcLReveal, mcLNext, mcLSubmit, mcHelp, mcPractice, mcPSubmit, mcPSelf, mcPNext,
-  _mcTest: { mcSame, mcMatch, mcNum, mcPrep } });
+Object.assign(window, { MC_: MC, mcSyncNow, SOL_: SOL, mcSolution, mcTab, mcPick, mcStart, mcSubmit, mcSelf, mcOverride, mcHint, mcReset, mcLibUp, mcOpenLesson, mcCloseLesson, mcLStart, mcLPick, mcLCheck, mcLRetry, mcLReveal, mcLNext, mcLSubmit, mcHelp, mcPractice, mcPSubmit, mcPSelf, mcPNext,
+  _mcTest: { mcSame, mcMatch, mcNum, mcPrep },
+  // for checking saving and syncing (scripts and the console); they change nothing on their own except _mcReset
+  _mcState: () => MCS, _mcSyncState: () => SYNC, _mcBanner: () => syncBanner(), _mcReset: () => mcReset({ dataset: { s: 1 } }) });
 if (location.hash == '#mathcounts') go();
 })();
