@@ -3148,6 +3148,8 @@ const aiGate=small=>small?`<p class="t2 mt2"><a href="#profile" onclick="event.p
  `<div class="ban info"><b>Sign in to use the AI tutor.</b><p>The AI tutor is available to signed-in users. Your progress is saved to your account too. Lessons, checks and solutions work without an account.</p><div class="row"><button class="btn sm pri" onclick="aiSignIn('signin')">Sign in</button><button class="btn sm" onclick="aiSignIn('signup')">Create account</button></div></div>`;
 (async()=>{try{const r=await fetch(API+'/api/health');const h=await r.json();if(h&&h.ai){AISRV=h;aiRefresh()}}catch(e){}
  if(!AISRV){try{const f=window.claude&&claude.use?await claude.use('sample'):null;if(f){AI=input=>f(input,{cache:false});AIname='Claude'}}catch(e){}}
+ // A lesson opened before the AI connection was known (a refresh on #lesson/...): load it again now.
+ if((AI||AISRV)&&route=='probLesson'&&PL&&PL.p&&!PL.L&&!PL.steps.length&&PL.phase!='practice')return plOpen(PL.p.id);
  const ae=document.activeElement;if((AI||AISRV)&&!(ae&&/TEXTAREA|INPUT/.test(ae.tagName)))render()})();
 // Why an AI request failed, in words a student can act on (the server passes on the AI provider's own error).
 const aiWhy=m=>{m=String(m||'');
@@ -3340,8 +3342,12 @@ async function findLesson(p){
 const MX=v=>{v=String(v||'');return M(v.includes('$')?v:/\\|\^|_|^[-\d\s.,+=()\/]+$/.test(v)?'$'+v+'$':v)};
 function useLesson(L){PL.L=L;PL.conceptText=L.goal;PL.bridge=L.bridge||'';
  PL.steps=L.steps.map(st=>st.check?{title:st.title,explain:st.explain,q:st.check.q,opts:st.check.opts,ans:st.check.ans,why:st.check.why,ok:true}:{title:st.title,explain:st.explain,noCheck:true,ok:true})}
-function openProbLesson(id){
- const p=byId(id);if(!p)return;
+/* The lesson has its own address (#lesson/<id>), so it can always be left: with "Back to the problem", the sidebar or the
+   browser's Back button. Opening it changes the address; go() then shows it. The question the student came from (in the
+   Trainer or Learn) is left exactly as it was, so closing the lesson returns to it. */
+function openProbLesson(id){if(location.hash==='#lesson/'+id)return plOpen(id);location.hash='lesson/'+id}
+function plOpen(id){
+ const p=byId(id);if(!p){location.hash=prevRoute||'trainer';return}
  PL={p,phase:'loading',
      conceptText:'',steps:[],bridge:'',si:0,sel:null,checked:false,tries:0,gaveUp:false,
      mainSel:null,mainChecked:false};
@@ -3451,7 +3457,7 @@ function probLessonHTML(){
  const p=PL.p;if(!p)return '';
  const d=PL.si!=null?PL.si:0;
  const header=`<div class="ov">Problem Lesson · ${cite(p)}</div>
- <div class="cite mt"><span class="chip">${p.topic}</span><span class="chip w">Difficulty ${p.d} of 5</span><span class="chip b">Structured lesson</span></div>
+ <div class="cite mt"><span class="chip">${p.topic}</span><span class="chip w">Difficulty ${p.d} of 5</span><span class="chip b">Structured lesson</span><span class="sp"></span><button class="btn sm gh" onclick="closeProbLesson()" title="Leave the lesson at any point; your problem and progress stay as they were">← Back to the problem</button></div>
  <div class="g g2 mt2">`;
  const footer=`</div>`;
  let left='<div class="card">';
@@ -3710,7 +3716,7 @@ function pracHTML(){const pr=PL.prac,ai=pr.kind=='ai',other=ai?'amc':'ai';
 function pracPick(i){const pr=PL.prac;if(!pr||pr.ph!='solve')return;pr.sel=i;document.querySelectorAll('.ch').forEach(b=>b.classList.toggle('sel',+b.dataset.i===i));const s=$('#plsub');if(s)s.disabled=false}
 function pracSubmit(){const pr=PL.prac,it=pr&&pr.items[pr.i];if(!it||pr.sel==null||pr.ph!='solve')return;pr.ph='feedback';if(pr.sel===pAns(it))pr.right++;if(window.vertexTrack)vertexTrack({attempt:1,solved:pr.sel===pAns(it)?1:0});setCoachCtx();render()}
 function pracNext(){const pr=PL.prac;if(!pr)return;pr.i++;pr.sel=null;pr.ph='solve';setCoach('problLesson');render();window.scrollTo(0,0)}
-function closeProbLesson(){PL={};route=prevRoute||'trainer';render();window.scrollTo(0,0)}
+function closeProbLesson(){PL={};const back=prevRoute&&views[prevRoute]?prevRoute:'trainer';if(location.hash==='#'+back)go();else location.hash=back;window.scrollTo(0,0)}
 let prevRoute='trainer';
 /* ---------- Learn: teach first, worked example, quick checks, then real AMC problems easy to hard ---------- */
 let LS={};
@@ -3742,9 +3748,12 @@ async function teachBack(){const t=($('#tb')||{}).value||'';if(t.trim().length<1
  try{const r=await AI(`A student just finished a lesson on "${c.name}". The lesson's ideas: ${c.ideas.map(i=>i.h).join(' | ')}\nThey were asked to explain the main idea in their own words:\n"""${t.trim()}"""\nIn under 90 words: say what they got right, correct anything wrong or missing, and finish with one sentence of encouragement. ${STYLE}`);LS.tb=r.text}catch(e){LS.tb=aiErr(e)}LS.tbBusy=false;render()}
 async function reteachAI(){if(!AI||LS.rtBusy||LS.rt)return;LS.rtBusy=true;const c=CON[S.cm.cur],m=LS.missed;
  try{const r=await AI(`A student is learning "${c.name}" and just missed this problem.\n${m?probFacts(m.p)+`\nCorrect answer (${L5[ansOf(m.p)]}); they chose (${L5[m.sel]}). Their reasoning: """${m.why||''}"""${m.p.sol?'\nSolution outline: '+m.p.sol:''}`:''}\nThey already saw this explanation: ${c.reteach}\nRe-teach the underlying idea in a NEW way aimed at their specific mistake: plain words first, then a tiny concrete example worked step by step. Under 140 words. Do not ask a question at the end. ${STYLE}`);LS.rt=r.text}catch(e){LS.rt=''}LS.rtBusy=false;if(S.cm.stage=='reteach'&&route=='concepts')render()}
-function whySubmit(){const t=($('#why')||{}).value||'';if(t.trim().length<10){$('#whymsg').textContent='Write a sentence about how you approached it.';return}const q=Q;q.why=t.trim();q.busy=true;save();render();judge().then(f=>{q.fb=f;q.busy=false;q.phase='feedback';save();if(Q===q)render()})}
-// Easier problems (difficulty 1 to 3) can skip the written reasoning and go straight to the solution.
-function whySkip(){if(!Q||Q.phase!='explain'||Q.busy||Q.p.d>3)return;Q.phase='feedback';Q.fb={src:'skip'};save();render()}
+function whySubmit(){const t=($('#why')||{}).value||'';if(t.trim().length<10){$('#whymsg').textContent='Write a sentence about how you approached it.';return}const q=Q;q.why=t.trim();q.busy=true;save();render();judge().then(f=>{if(q.phase!='explain'&&q.fb&&q.fb.src=='skip'&&f.src!='ai')return;q.fb=f;q.busy=false;q.phase='feedback';save();if(Q===q)render()})}
+// The written reasoning is optional on every problem: skipping goes straight to the solution.
+function whySkip(){if(!Q||Q.phase!='explain')return;Q.phase='feedback';Q.busy=false;Q.fb={src:'skip'};save();render()}
+// Leave the extra help (or skip it) and carry on with the concept's next problem, easy to hard; the miss is still counted.
+function cmMoveOn(){const s=S.cm,id=s.cur;if(!id||s.done[id])return;if(s.stage=='ladder'&&Q&&Q.phase=='feedback'&&!Q.ok)s.miss++;
+ s.pq=[];s.pi=0;s.li++;if(s.li>=4){s.done[id]={miss:s.miss};return cmGo('intro')}cmGo('ladder')}
 function cmNext(){const s=S.cm,id=s.cur;
  if(s.stage=='test'){if(Q.ok){s.done[id]={tested:1,miss:0};return cmGo('intro')}return cmGo('learn',{step:0})}
  if(s.stage=='ladder'){if(Q.ok){s.li++;if(s.li>=4){s.done[id]={miss:s.miss};return cmGo('intro')}return cmGo('ladder')}
@@ -3782,13 +3791,15 @@ function concepts(){const s=S.cm;cmBoot();
   else if(st.k=='check'){card+=`<div class="ov mt">Quick check ${st.i+1} of ${c.checks.length}</div>${chkHTML('lsNext()','Continue')}`}
   else{card+=`<div class="ov mt">Recap</div><h2 class="mt2">You are ready for real problems</h2><ol>${c.ideas.map(x=>`<li>${x.t}</li>`).join('')}</ol>${!AI&&aiNeedsSignIn()?aiGate(1):''}${AI?`<label for="tb"><b>Optional:</b> explain the main idea in your own words and your tutor will respond.</label><textarea id="tb" class="mt2" ${LS.tbBusy?'disabled':''}>${esc(LS.tbText||'')}</textarea>${LS.tb?`<div class="ban info">${M(LS.tb)}</div>`:`<p><button class="btn" ${LS.tbBusy?'disabled':''} onclick="teachBack()">${LS.tbBusy?'Reading…':'Get feedback'}</button></p>`}`:''}<div class="row mt"><button class="btn pri" onclick="lsNext()">Start real AMC problems</button><button class="btn gh" onclick="cmGo('learn',{step:0})">Review the lesson again</button></div>`}
   body=`<div class="g g2"><div class="card">${card}</div><div class="card" id="coach">${coachHTML()}</div></div>`}
- else if(s.stage=='reteach'){body=`<div class="g g2"><div class="card"><span class="chip w">Let's fix this before moving on</span><h2 class="mt2">The same idea, another way</h2><div class="ptext">${M(c.reteach)}</div>${LS.rt?`<div class="ban info"><div class="ov">For your mistake specifically (${AIname})</div><p>${M(LS.rt)}</p></div>`:LS.rtBusy?`<p class="mono">Your tutor is writing an explanation for your specific mistake…</p>`:''}<div class="ov mt">Show you have it</div>${chkHTML("cmGo('practice',{pi:0})",'Start 5 similar problems, easy to hard')}</div><div class="card" id="coach">${coachHTML()}</div></div>`}
+ else if(s.stage=='reteach'){body=`<div class="g g2"><div class="card"><span class="chip w">Let's fix this before moving on</span><h2 class="mt2">The same idea, another way</h2><div class="ptext">${M(c.reteach)}</div>${LS.rt?`<div class="ban info"><div class="ov">For your mistake specifically (${AIname})</div><p>${M(LS.rt)}</p></div>`:LS.rtBusy?`<p class="mono">Your tutor is writing an explanation for your specific mistake…</p>`:''}<div class="ov mt">Show you have it</div>${chkHTML("cmGo('practice',{pi:0})",'Start 5 similar problems, easy to hard')}<div class="row mt"><button class="btn gh" onclick="cmMoveOn()">Skip this: go to the next problem</button></div></div><div class="card" id="coach">${coachHTML()}</div></div>`}
  else if(Q){const lbl=s.stage=='test'?'Test out · hardest problem':s.stage=='ladder'?`Problem ${s.li+1} of 4 · easy to hard`:`Similar practice ${s.pi+1} of ${s.pq.length}`;
   let card=probCard();
-  if(Q.phase=='solve')card+=`<div class="row mt"><button class="btn pri" id="sub" ${Q.sel==null?'disabled':''} onclick="submitQ()">Submit answer</button><span class="t3">Then you will explain your thinking.</span></div>`;
-  if(Q.phase=='explain')card+=resultBan()+`<div class="mt"><label for="why"><b>How did you think about it?</b> ${AI?'Your tutor reads this to find the exact step that helped or hurt.':'Write it down, then compare with the solution.'}</label>${!AI&&aiNeedsSignIn()?aiGate(1):''}<textarea id="why" class="mt2" ${Q.busy?'disabled':''} placeholder="My first idea was…">${esc(Q.why||'')}</textarea><p class="mono" id="whymsg">${Q.busy?'Reading your reasoning…':''}</p><div class="row"><button class="btn pri" ${Q.busy?'disabled':''} onclick="whySubmit()">${Q.busy?'Thinking…':'Submit reasoning'}</button>${Q.p.d<=3?`<button class="btn gh" ${Q.busy?'disabled':''} onclick="whySkip()">Skip reasoning</button>`:''}</div></div>`;
-  if(Q.phase=='feedback')card+=resultBan()+fbHTML()+`<p class="mt"><button class="btn pri" onclick="cmNext()">${s.stage=='test'?(Q.ok?'Concept cleared. Next concept':'Teach me this concept'):s.stage=='ladder'&&!Q.ok?'Help me understand this':'Continue'}</button></p>`;
-  body=`<div class="row"><span class="chip w">${lbl}</span><span class="sp"></span>${qTimer()}</div>${pz(Q.phase=='solve'&&Q.paused,`<div class="g g2 mt2"><div class="card">${card}</div><div class="card" id="coach">${coachHTML()}</div></div>`)}`}
+  if(Q.phase=='solve')card+=`<div class="row mt"><button class="btn pri" id="sub" ${Q.sel==null?'disabled':''} onclick="submitQ()">Submit answer</button><span class="t3">Then you can explain your thinking if you like.</span></div>`;
+  if(Q.phase=='explain')card+=resultBan()+`<div class="mt"><label for="why"><b>How did you think about it?</b> ${AI?'Your tutor reads this to find the exact step that helped or hurt.':'Write it down, then compare with the solution.'}</label>${!AI&&aiNeedsSignIn()?aiGate(1):''}<textarea id="why" class="mt2" ${Q.busy?'disabled':''} placeholder="My first idea was…">${esc(Q.why||'')}</textarea><p class="mono" id="whymsg">${Q.busy?'Reading your reasoning…':''}</p><div class="row"><button class="btn pri" ${Q.busy?'disabled':''} onclick="whySubmit()">${Q.busy?'Thinking…':'Submit reasoning'}</button><button class="btn gh" onclick="whySkip()">${Q.busy?'Skip waiting: show the solution':'Skip reasoning'}</button></div></div>`;
+  if(Q.phase=='feedback')card+=resultBan()+fbHTML()+(s.stage=='test'&&!Q.ok?`<div class="row mt"><button class="btn pri" onclick="cmNext()">Teach me this concept</button><button class="btn" onclick="cmGo('ladder',{li:0,miss:0})">Skip the lesson: go to the problems</button></div>`
+   :s.stage=='ladder'&&!Q.ok?`<div class="row mt"><button class="btn pri" onclick="cmNext()">Help me understand this</button><button class="btn" onclick="cmMoveOn()">Next problem</button></div><p class="t3" style="font-size:14px">Optional: "Help me understand" re-explains the idea and gives you a few similar problems. You can leave it at any point.</p>`
+   :`<p class="mt"><button class="btn pri" onclick="cmNext()">${s.stage=='test'?'Concept cleared. Next concept':'Continue'}</button></p>`);
+  body=`<div class="row"><span class="chip w">${lbl}</span><span class="sp"></span>${qTimer()}${s.stage=='practice'?`<button class="btn sm gh" onclick="cmMoveOn()" title="Leave the extra practice and carry on with the lesson's problems">Stop extra practice</button>`:''}</div>${pz(Q.phase=='solve'&&Q.paused,`<div class="g g2 mt2"><div class="card">${card}</div><div class="card" id="coach">${coachHTML()}</div></div>`)}`}
  // The concept list is always one click away, so the student can switch mid-lesson and come back later.
  const sw=s.stage=='intro'?'':`<details class="sw mt2" ${LV.open?'open':''} ontoggle="LV.open=this.open"><summary>Switch concept <span class="t3">· your place in <b>${esc(c.n)}</b> is saved</span></summary>${browser}</details>`;
  return `<div class="ov">Learn</div><h1>${c.name.split(':')[0]}</h1>${sw}<div class="mt">${body}</div>`}
@@ -3914,7 +3925,9 @@ function render(){document.querySelectorAll('.side a').forEach(a=>a.classList.to
  const inp=$('#askq'),draft=inp?inp.value:'',focused=inp&&document.activeElement===inp,co=CO; // keep a half-typed tutor question
  m.innerHTML=views[route]?views[route]():'';syncClocks();draw();fillImgs();chatScroll();
  const ni=$('#askq');if(ni&&draft&&CO===co){ni.value=draft;if(focused)ni.focus()}}
-function go(){const h=location.hash.slice(1),r=views[h]?h:'dashboard',was=route;
+function go(){const h=location.hash.slice(1),lm=/^lesson\/([A-Za-z0-9]+)$/.exec(h);
+ if(lm){if(!(route=='probLesson'&&PL&&PL.p&&PL.p.id==lm[1]))plOpen(lm[1]);else render();return}
+ const r=views[h]?h:'dashboard',was=route;
  if(r!=='probLesson')prevRoute=r;
  route=r;
  if(r=='concepts'||r=='trainer')Q=QS[r]||null;
