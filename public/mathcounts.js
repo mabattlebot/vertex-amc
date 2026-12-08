@@ -9,7 +9,7 @@
    The section needs a signed-in account. */
 (function () {
 const MCKEY = uid => 'vertex-mc1:' + uid;
-let MCDB = null, MCBY = {}, MCLOAD = null, MCUID = null;
+let MCDB = null, MCBY = {}, MCCAT = {}, MCLOAD = null, MCUID = null;
 const mcBlank = () => ({ v: 1, rec: {}, seen: {}, ad: 2, adAt: 0, hist: [], live: null, resetAt: 0 });
 let MCS = mcBlank();
 // UI state. q = the trainer's problem; L = an open lesson.
@@ -208,10 +208,10 @@ addEventListener('pagehide', finalSave);
 function mcRerender() { if (route != 'mathcounts') return; const ae = document.activeElement; if (ae && /TEXTAREA|INPUT/.test(ae.tagName) && ae.id != 'askq') return; render() }
 
 function mcStats() {
-  const t = {}, rd = { Sprint: { n: 0, c: 0 }, Target: { n: 0, c: 0 } }; let n = 0, c = 0, f = 0, tm = 0, tn = 0;
+  const t = {}, cx = {}, rd = { Sprint: { n: 0, c: 0 }, Target: { n: 0, c: 0 } }; let n = 0, c = 0, f = 0, tm = 0, tn = 0;
   for (const [id, r] of Object.entries(MCS.rec)) { if (!Array.isArray(r)) continue; n++; c += r[0] ? 1 : 0; if (+r[1] > 0) { tm += +r[1]; tn++ } f += r[2] ? 1 : 0;
-    const p = MCBY[id]; if (p) { const x = t[p.topic] || (t[p.topic] = { n: 0, c: 0 }); x.n++; if (r[0]) x.c++; rd[p.round].n++; if (r[0]) rd[p.round].c++ } }
-  return { n, c, f, tm, tn, topics: t, rounds: rd };
+    const p = MCBY[id]; if (p) { const x = t[p.cat] || (t[p.cat] = { n: 0, c: 0 }); x.n++; if (r[0]) x.c++; const y = cx[p.topic] || (cx[p.topic] = { n: 0, c: 0 }); y.n++; if (r[0]) y.c++; rd[p.round].n++; if (r[0]) rd[p.round].c++ } }
+  return { n, c, f, tm, tn, topics: t, cx, rounds: rd };
 }
 /* Target times: Sprint is 30 problems in 40 minutes, Target is 2 problems per 6 minutes. Fast correct answers tighten them. */
 const MCBASE = { Sprint: { 1: 50, 2: 65, 3: 80, 4: 100, 5: 130 }, Target: { 1: 150, 2: 150, 3: 180, 4: 220, 5: 260 } };
@@ -231,7 +231,7 @@ function mcData() {
   return MCLOAD || (MCLOAD = fetch('mathcounts/problems.json').then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() })
     .then(d => { const co = { National: 0, State: 1, Practice: 2 };
       d.sort((a, b) => b.year - a.year || co[a.comp] - co[b.comp] || a.round.localeCompare(b.round) || a.number - b.number); // newest first
-      MCDB = d; MCBY = {}; d.forEach(p => MCBY[p.id] = p); mcRerender() })
+      MCDB = d; MCBY = {}; d.forEach(p => MCBY[p.id] = p); MCCAT = {}; TOP.topics.forEach(t => MCCAT[t.n] = t.c); mcRerender() })
     .catch(e => { MCLOAD = null; MC.dataErr = e.message || String(e); mcRerender() }));
 }
 const mcUniq = k => [...new Set(MCDB.map(p => p[k]))].sort();
@@ -244,14 +244,28 @@ function mcLive() {
 function mcRestore() {
   const L = MCS.live; if (!L || !MCDB || MC.touched || MC.restored === L.at) return; MC.restored = L.at;
   if (['overview', 'trainer', 'review', 'library'].includes(L.tab)) MC.tab = L.tab;
-  if (L.f && typeof L.f == 'object') MC.f = Object.assign(MC.f, L.f);
+  if (L.f && typeof L.f == 'object') { MC.f = Object.assign(MC.f, L.f); MC.f.t = mcTopicKey(MC.f.t) }
   const o = L.q, p = o && MCBY[o.id];
   if (p) { MC.q = { p, val: o.val || '', phase: o.phase == 'done' ? 'done' : 'solve', clk: { acc: +o.t || 0, run: null }, tt: mcTarget(p), ok: o.ok, given: o.given, self: o.self, hi: o.hi || 0, retry: o.retry, paused: o.paused, note: o.note || '' };
     if (MC.q.phase == 'done') MC.q.el = +o.t || 0 }
 }
 
+// The precise concepts with the lowest accuracy (at least 2 tries, under 70%)
+function mcWeak(s) {
+  const w = Object.entries(s.cx || {}).filter(([k, t]) => t.n >= 2 && t.c / t.n < .7).sort((a, b) => a[1].c / a[1].n - b[1].c / b[1].n || b[1].n - a[1].n).slice(0, 5);
+  return w.length ? '<h3 class="mt">Concepts to work on</h3>' + w.map(([k, t]) => `<div class="row mt2"><span>${esc(k)}</span><span class="sp"></span><span class="mono">${Math.round(100 * t.c / t.n)}% of ${t.n}</span><button class="btn sm" onclick="mcPracticeTopic(${esc(JSON.stringify(k))})">Practice</button></div>`).join('') : '';
+}
+// Start the trainer on one concept
+function mcPracticeTopic(t) { MC.f.t = t; MC.L = null; MC.tab = 'trainer'; mcPick(); render(); scrollTo(0, 0) }
+
 /* ---------- picking problems ---------- */
-const mcFilter = (f, p) => (!f.comp || p.comp == f.comp) && (!f.y || String(p.year) == String(f.y)) && (!f.r || p.round == f.r) && (!f.t || p.topic == f.t);
+// Same categories and concepts as the AMC topic table (TOP in index.html)
+const MC_CATS = TOP.cats;
+const mcTopicOk = (t, p) => !t || (t.startsWith('cat:') ? p.cat == t.slice(4) : (p.tags || []).includes(t));
+// Topic filters saved before precise topics used broad names; map them to the matching category
+const MC_OLD_TOPICS = { 'Number Theory': 'cat:Number Theory', Geometry: 'cat:Geometry', Algebra: 'cat:Algebra', 'Statistics & Data': 'cat:Probability & Statistics', 'Rates, Ratios & Percents': 'cat:Arithmetic', 'Arithmetic & Number Sense': 'cat:Arithmetic', 'Counting & Probability': '' };
+const mcTopicKey = t => t in MC_OLD_TOPICS ? MC_OLD_TOPICS[t] : (t || '');
+const mcFilter = (f, p) => (!f.comp || p.comp == f.comp) && (!f.y || String(p.year) == String(f.y)) && (!f.r || p.round == f.r) && mcTopicOk(f.t, p);
 function mcPick(p, retry) {
   if (!p) {
     const f = MC.f, want = f.d == 'adaptive' ? MCS.ad : +f.d;
@@ -391,11 +405,15 @@ function answerRow(id, val, onEnter, disabled, unit) {
 }
 const sel = (path, label, opts, fn) => { const [o, k] = path.split('.'); const cur = String(MC[o][k] ?? '');
   return `<select aria-label="${label}" style="width:auto" onchange="MC_.${o}.${k}=this.value;${fn}">${opts.map(([v, n]) => `<option value="${v}" ${cur == String(v) ? 'selected' : ''}>${n}</option>`).join('')}</select>` };
+function mcTopicSel(o, fn) {
+  const cur = String(MC[o].t || ''), opt = (v, n) => `<option value="${esc(v)}" ${cur == v ? 'selected' : ''}>${esc(n)}</option>`;
+  return `<select aria-label="Topic" style="width:auto;max-width:280px" onchange="MC_.${o}.t=this.value;${fn}">${opt('', 'All topics')}${MC_CATS.map(c => `<optgroup label="${esc(c)}">${opt('cat:' + c, 'All of ' + c)}${[...new Set(MCDB.flatMap(p => (p.tags || []).filter(t => MCCAT[t] == c)))].sort().map(t => opt(t, t)).join('')}</optgroup>`).join('')}</select>`;
+}
 function filtersHTML(o, fn, adaptive) {
   return `<div class="row mt">${sel(o + '.comp', 'Competition', [['', 'All competitions'], ['State', 'State'], ['National', 'National'], ['Practice', 'Practice']], fn)}
   ${sel(o + '.y', 'Year', [['', 'All years'], ...mcUniq('year').reverse().map(v => [v, v == 2023 ? '2023 (and 2022–23 practice)' : v])], fn)}
   ${sel(o + '.r', 'Round', [['', 'Sprint and Target'], ['Sprint', 'Sprint'], ['Target', 'Target']], fn)}
-  ${sel(o + '.t', 'Topic', [['', 'All topics'], ...mcUniq('topic').map(v => [v, v])], fn)}
+  ${mcTopicSel(o, fn)}
   ${sel(o + '.d', 'Difficulty', adaptive ? [['adaptive', 'Adaptive difficulty'], ...[1, 2, 3, 4, 5].map(v => [v, 'Difficulty ' + v])] : [['', 'Any difficulty'], ...[1, 2, 3, 4, 5].map(v => [v, 'Difficulty ' + v])], fn)}</div>`;
 }
 function trainerHTML() {
@@ -429,7 +447,7 @@ function overviewHTML() {
    <h3 class="mt">Recent answers</h3>${recent.length ? `<table class="mc-hist"><tr><th>Problem</th><th>Result</th><th>Time</th><th></th></tr>${recent.map(h => { const p = MCBY[h.id]; return p ? `<tr><td>${esc(mcCite(p))}</td><td>${h.ok ? '<span class="chip o">Right</span>' : '<span class="chip r">Missed</span>'}${h.r ? ' <span class="t3">review</span>' : ''}</td><td class="mono">${mmss(h.s)}</td><td><button class="btn sm gh" onclick="mcStart('${p.id}',true)">Revisit</button></td></tr>` : '' }).join('')}</table>` : '<p class="t3">Nothing yet.</p>'}</div>
   <div class="card"><h3>Target times</h3><p class="t2" style="font-size:14px">They shrink 2% each time you answer correctly under target.</p>${[['Sprint, easy', 'Sprint', 1], ['Sprint, hard', 'Sprint', 5], ['Target, hard', 'Target', 5]].map(([n, r, d]) => `<div class="row mt2"><span style="width:110px">${n}</span><span class="sp"></span><span class="mono">${mmss(mcTarget({ round: r, d }))}</span></div>`).join('')}
    <h3 class="mt">Accuracy by round</h3>${['Sprint', 'Target'].map(r => s.rounds[r].n ? bar(r, s.rounds[r]) : `<p class="t3 mt2">${r}: no problems yet</p>`).join('')}
-   <h3 class="mt">Accuracy by topic</h3>${Object.keys(s.topics).length ? Object.entries(s.topics).sort((a, b) => b[1].n - a[1].n).map(([k, t]) => bar(k, t)).join('') : '<p class="t3">Solve a few problems to see strengths and weak spots.</p>'}
+   <h3 class="mt">Accuracy by topic</h3>${Object.keys(s.topics).length ? Object.entries(s.topics).sort((a, b) => (MC_CATS.indexOf(a[0]) + 99) % 99 - (MC_CATS.indexOf(b[0]) + 99) % 99).map(([k, t]) => bar(k, t)).join('') + mcWeak(s) : '<p class="t3">Solve a few problems to see strengths and weak spots.</p>'}
    <p class="mono mt">${esc(syncLine())}</p></div></div>
   <p class="mt"><button class="btn gh" onclick="mcReset(this)">Reset MathCounts progress</button></p>`;
 }
@@ -794,7 +812,7 @@ window.mcClock = () => route == 'mathcounts' && !MC.L && MC.tab == 'trainer' && 
 window.mcClocks = () => MC.q ? [MC.q] : [];
 views.mathcounts = mcView;
 // Handlers used from the page's markup.
-Object.assign(window, { MC_: MC, mcSyncNow, SOL_: SOL, mcSolution, mcTab, mcPick, mcStart, mcSubmit, mcSelf, mcOverride, mcHint, mcReset, mcLibUp, mcOpenLesson, mcCloseLesson, mcLStart, mcLPick, mcLCheck, mcLRetry, mcLReveal, mcLNext, mcLSubmit, mcHelp, mcPractice, mcPSubmit, mcPSelf, mcPNext,
+Object.assign(window, { MC_: MC, mcSyncNow, mcPracticeTopic, SOL_: SOL, mcSolution, mcTab, mcPick, mcStart, mcSubmit, mcSelf, mcOverride, mcHint, mcReset, mcLibUp, mcOpenLesson, mcCloseLesson, mcLStart, mcLPick, mcLCheck, mcLRetry, mcLReveal, mcLNext, mcLSubmit, mcHelp, mcPractice, mcPSubmit, mcPSelf, mcPNext,
   _mcTest: { mcSame, mcMatch, mcNum, mcPrep },
   // for checking saving and syncing (scripts and the console); they change nothing on their own except _mcReset
   _mcState: () => MCS, _mcSyncState: () => SYNC, _mcBanner: () => syncBanner(), _mcReset: () => mcReset({ dataset: { s: 1 } }) });

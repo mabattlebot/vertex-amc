@@ -1,0 +1,549 @@
+[
+ {
+  "code": "frac",
+  "n": "Fractions and ratios",
+  "c": "Arithmetic",
+  "l": 1
+ },
+ {
+  "code": "pct",
+  "n": "Percents",
+  "c": "Arithmetic",
+  "l": 1
+ },
+ {
+  "code": "rate",
+  "n": "Rates, speed and work",
+  "c": "Arithmetic",
+  "l": 2
+ },
+ {
+  "code": "avg",
+  "n": "Averages: mean, median, mode",
+  "c": "Arithmetic",
+  "l": 2
+ },
+ {
+  "code": "comp",
+  "n": "Order of operations and quick computation",
+  "c": "Arithmetic",
+  "l": 1
+ },
+ {
+  "code": "unit",
+  "n": "Money, units and conversion",
+  "c": "Arithmetic",
+  "l": 1
+ },
+ {
+  "code": "time",
+  "n": "Time, clocks and calendars",
+  "c": "Arithmetic",
+  "l": 2
+ },
+ {
+  "code": "est",
+  "n": "Estimation and using the answer choices",
+  "c": "Arithmetic",
+  "l": 2
+ },
+ {
+  "code": "lin",
+  "n": "Linear equations and word problems",
+  "c": "Algebra",
+  "l": 1
+ },
+ {
+  "code": "sys",
+  "n": "Systems of equations",
+  "c": "Algebra",
+  "l": 2
+ },
+ {
+  "code": "quad",
+  "n": "Quadratics and factoring",
+  "c": "Algebra",
+  "l": 3
+ },
+ {
+  "code": "vieta",
+  "n": "Vieta's formulas",
+  "c": "Algebra",
+  "l": 4
+ },
+ {
+  "code": "poly",
+  "n": "Polynomials and coefficients",
+  "c": "Algebra",
+  "l": 4
+ },
+ {
+  "code": "exp",
+  "n": "Exponents and radicals",
+  "c": "Algebra",
+  "l": 2
+ },
+ {
+  "code": "absin",
+  "n": "Absolute value and inequalities",
+  "c": "Algebra",
+  "l": 3
+ },
+ {
+  "code": "func",
+  "n": "Functions, lines and graphs",
+  "c": "Algebra",
+  "l": 3
+ },
+ {
+  "code": "aseq",
+  "n": "Arithmetic sequences and series",
+  "c": "Algebra",
+  "l": 3
+ },
+ {
+  "code": "gseq",
+  "n": "Geometric sequences and series",
+  "c": "Algebra",
+  "l": 3
+ },
+ {
+  "code": "rec",
+  "n": "Recursive sequences and patterns",
+  "c": "Algebra",
+  "l": 4
+ },
+ {
+  "code": "tele",
+  "n": "Telescoping sums and products",
+  "c": "Algebra",
+  "l": 4
+ },
+ {
+  "code": "floor",
+  "n": "Floor, ceiling and greatest integer",
+  "c": "Algebra",
+  "l": 4
+ },
+ {
+  "code": "log",
+  "n": "Logarithms",
+  "c": "Algebra",
+  "l": 4
+ },
+ {
+  "code": "amgm",
+  "n": "Inequalities: AM-GM and Cauchy-Schwarz",
+  "c": "Algebra",
+  "l": 5
+ },
+ {
+  "code": "sym",
+  "n": "Symmetric expressions and substitution",
+  "c": "Algebra",
+  "l": 4
+ },
+ {
+  "code": "cplx",
+  "n": "Complex numbers",
+  "c": "Algebra",
+  "l": 5
+ },
+ {
+  "code": "prime",
+  "n": "Primes and divisibility rules",
+  "c": "Number Theory",
+  "l": 2
+ },
+ {
+  "code": "ndiv",
+  "n": "Counting divisors",
+  "c": "Number Theory",
+  "l": 3
+ },
+ {
+  "code": "gcd",
+  "n": "GCD and LCM",
+  "c": "Number Theory",
+  "l": 3
+ },
+ {
+  "code": "mod",
+  "n": "Modular arithmetic and remainders",
+  "c": "Number Theory",
+  "l": 3
+ },
+ {
+  "code": "units",
+  "n": "Units digits and last digits",
+  "c": "Number Theory",
+  "l": 3
+ },
+ {
+  "code": "digit",
+  "n": "Digits and place value",
+  "c": "Number Theory",
+  "l": 2
+ },
+ {
+  "code": "base",
+  "n": "Number bases",
+  "c": "Number Theory",
+  "l": 3
+ },
+ {
+  "code": "fact",
+  "n": "Factorials",
+  "c": "Number Theory",
+  "l": 3
+ },
+ {
+  "code": "sq",
+  "n": "Perfect squares and cubes",
+  "c": "Number Theory",
+  "l": 3
+ },
+ {
+  "code": "dioph",
+  "n": "Diophantine equations",
+  "c": "Number Theory",
+  "l": 4
+ },
+ {
+  "code": "crt",
+  "n": "Chinese remainder theorem and repeating conditions",
+  "c": "Number Theory",
+  "l": 4
+ },
+ {
+  "code": "parity",
+  "n": "Parity: odd and even",
+  "c": "Number Theory",
+  "l": 2
+ },
+ {
+  "code": "ang",
+  "n": "Angles and parallel lines",
+  "c": "Geometry",
+  "l": 2
+ },
+ {
+  "code": "tri",
+  "n": "Triangles and area",
+  "c": "Geometry",
+  "l": 2
+ },
+ {
+  "code": "pyth",
+  "n": "Pythagorean theorem and special right triangles",
+  "c": "Geometry",
+  "l": 2
+ },
+ {
+  "code": "sim",
+  "n": "Similar triangles and area ratios",
+  "c": "Geometry",
+  "l": 3
+ },
+ {
+  "code": "circ",
+  "n": "Circles: radii, chords and circumference",
+  "c": "Geometry",
+  "l": 3,
+  "tip": "A perpendicular from the center bisects a chord, so the radius, half the chord and the distance from the center form a right triangle. Circumference is $2\\pi r$, and equal chords are equally far from the center.",
+  "was": "Circles: radius, chords, tangents"
+ },
+ {
+  "code": "insc",
+  "n": "Inscribed angles and cyclic quadrilaterals",
+  "c": "Geometry",
+  "l": 4
+ },
+ {
+  "code": "ptol",
+  "n": "Ptolemy's theorem",
+  "c": "Geometry",
+  "l": 5
+ },
+ {
+  "code": "pop",
+  "n": "Power of a point",
+  "c": "Geometry",
+  "l": 5
+ },
+ {
+  "code": "poly4",
+  "n": "Polygons and quadrilaterals",
+  "c": "Geometry",
+  "l": 2
+ },
+ {
+  "code": "area",
+  "n": "Area, perimeter and shaded regions",
+  "c": "Geometry",
+  "l": 2
+ },
+ {
+  "code": "coord",
+  "n": "Coordinate geometry",
+  "c": "Geometry",
+  "l": 3
+ },
+ {
+  "code": "solid",
+  "n": "Solids: volume and surface area",
+  "c": "Geometry",
+  "l": 3
+ },
+ {
+  "code": "cev",
+  "n": "Cevians: Ceva, Stewart and mass points",
+  "c": "Geometry",
+  "l": 5
+ },
+ {
+  "code": "trans",
+  "n": "Transformations and symmetry",
+  "c": "Geometry",
+  "l": 3
+ },
+ {
+  "code": "trineq",
+  "n": "Triangle inequality",
+  "c": "Geometry",
+  "l": 3
+ },
+ {
+  "code": "trig",
+  "n": "Trigonometry and the law of cosines",
+  "c": "Geometry",
+  "l": 5
+ },
+ {
+  "code": "mult",
+  "n": "Counting with the multiplication principle",
+  "c": "Combinatorics",
+  "l": 2
+ },
+ {
+  "code": "perm",
+  "n": "Permutations and arrangements",
+  "c": "Combinatorics",
+  "l": 3
+ },
+ {
+  "code": "comb",
+  "n": "Combinations and committees",
+  "c": "Combinatorics",
+  "l": 3
+ },
+ {
+  "code": "case",
+  "n": "Casework",
+  "c": "Combinatorics",
+  "l": 3
+ },
+ {
+  "code": "compl",
+  "n": "Complementary counting",
+  "c": "Combinatorics",
+  "l": 3
+ },
+ {
+  "code": "pie",
+  "n": "Inclusion-exclusion",
+  "c": "Combinatorics",
+  "l": 4
+ },
+ {
+  "code": "stars",
+  "n": "Stars and bars",
+  "c": "Combinatorics",
+  "l": 4
+ },
+ {
+  "code": "path",
+  "n": "Paths and grids",
+  "c": "Combinatorics",
+  "l": 3
+ },
+ {
+  "code": "recur",
+  "n": "Recursion and tilings",
+  "c": "Combinatorics",
+  "l": 4
+ },
+ {
+  "code": "pigeon",
+  "n": "Pigeonhole principle",
+  "c": "Combinatorics",
+  "l": 3
+ },
+ {
+  "code": "gf",
+  "n": "Generating functions and sums of dice",
+  "c": "Combinatorics",
+  "l": 5
+ },
+ {
+  "code": "venn",
+  "n": "Sets and Venn diagrams",
+  "c": "Combinatorics",
+  "l": 2
+ },
+ {
+  "code": "prob",
+  "n": "Basic probability",
+  "c": "Probability & Statistics",
+  "l": 2
+ },
+ {
+  "code": "dice",
+  "n": "Dice, coins and cards",
+  "c": "Probability & Statistics",
+  "l": 2
+ },
+ {
+  "code": "indep",
+  "n": "Independent events and complements",
+  "c": "Probability & Statistics",
+  "l": 3
+ },
+ {
+  "code": "gprob",
+  "n": "Geometric probability",
+  "c": "Probability & Statistics",
+  "l": 4
+ },
+ {
+  "code": "ev",
+  "n": "Expected value",
+  "c": "Probability & Statistics",
+  "l": 4
+ },
+ {
+  "code": "cond",
+  "n": "Conditional probability and states",
+  "c": "Probability & Statistics",
+  "l": 4
+ },
+ {
+  "code": "stat",
+  "n": "Statistics and data",
+  "c": "Probability & Statistics",
+  "l": 2
+ },
+ {
+  "code": "logic",
+  "n": "Logic and true/false statements",
+  "c": "Logic & Problem Solving",
+  "l": 2
+ },
+ {
+  "code": "back",
+  "n": "Working backwards",
+  "c": "Logic & Problem Solving",
+  "l": 2
+ },
+ {
+  "code": "opt",
+  "n": "Optimization: largest and smallest",
+  "c": "Logic & Problem Solving",
+  "l": 3
+ },
+ {
+  "code": "game",
+  "n": "Games and strategy",
+  "c": "Logic & Problem Solving",
+  "l": 4
+ },
+ {
+  "code": "pat",
+  "n": "Patterns and small cases",
+  "c": "Logic & Problem Solving",
+  "l": 3
+ },
+ {
+  "code": "inv",
+  "n": "Invariants and impossibility",
+  "c": "Logic & Problem Solving",
+  "l": 4
+ },
+ {
+  "code": "bis",
+  "n": "Angle bisector theorem",
+  "c": "Geometry",
+  "l": 4,
+  "tip": "The bisector of angle $A$ splits $BC$ in the ratio of the sides next to it: $BD:DC=AB:AC$. Every point on an angle bisector is equally far from both sides of the angle, which is how you locate the center of a circle tangent to both."
+ },
+ {
+  "code": "shoe",
+  "n": "Shoelace formula and Pick's theorem",
+  "c": "Geometry",
+  "l": 4,
+  "tip": "List the vertices in order around the polygon. Area $=\\tfrac12\\left|\\sum(x_iy_{i+1}-x_{i+1}y_i)\\right|$. For a polygon with lattice-point vertices, Pick's theorem gives area $=I+\\tfrac B2-1$, where $I$ counts interior and $B$ boundary lattice points."
+ },
+ {
+  "code": "heron",
+  "n": "Heron's formula",
+  "c": "Geometry",
+  "l": 4,
+  "tip": "With semiperimeter $s=\\tfrac{a+b+c}2$, area $=\\sqrt{s(s-a)(s-b)(s-c)}$. For triangles such as 13-14-15, dropping an altitude that splits it into two Pythagorean triangles is often quicker."
+ },
+ {
+  "code": "inr",
+  "n": "Inradius and circumradius",
+  "c": "Geometry",
+  "l": 4,
+  "tip": "Area $=rs$ connects the inradius $r$ to the semiperimeter $s$, and $R=\\dfrac{abc}{4\\cdot\\text{Area}}$ gives the circumradius. In a right triangle, $R$ is half the hypotenuse and $r=\\tfrac{a+b-c}2$."
+ },
+ {
+  "code": "arc",
+  "n": "Arcs, sectors and circle area",
+  "c": "Geometry",
+  "l": 2,
+  "tip": "A central angle of $\\theta^\\circ$ takes $\\tfrac{\\theta}{360}$ of the circle: arc length $\\tfrac{\\theta}{360}\\cdot2\\pi r$ and sector area $\\tfrac{\\theta}{360}\\cdot\\pi r^2$. Build curved shaded regions by adding and subtracting sectors, triangles and squares."
+ },
+ {
+  "code": "tan",
+  "n": "Tangent lines and tangent circles",
+  "c": "Geometry",
+  "l": 3,
+  "tip": "A radius drawn to the point of tangency is perpendicular to the tangent line. For two tangent circles, the centers and the point of tangency are in a line, so the centers are $r_1+r_2$ apart (outside) or $|r_1-r_2|$ apart (inside). Draw the right triangle these facts give you."
+ },
+ {
+  "code": "sfft",
+  "n": "Simon's Favorite Factoring Trick",
+  "c": "Algebra",
+  "l": 4,
+  "tip": "Rewrite $xy+ax+by=c$ as $(x+b)(y+a)=c+ab$. When the unknowns are integers, list the factor pairs of the right side."
+ },
+ {
+  "code": "fcomp",
+  "n": "Function composition and functional equations",
+  "c": "Algebra",
+  "l": 4,
+  "tip": "Work from the inside out: $f(g(x))$ means apply $g$ first. For a functional equation, plug in convenient values such as $0$, $1$, or both $x$ and $\\tfrac1x$, then solve the equations you get together."
+ },
+ {
+  "code": "binom",
+  "n": "Binomial coefficients and Pascal's triangle",
+  "c": "Combinatorics",
+  "l": 3,
+  "tip": "Row $n$ of Pascal's triangle lists $\\dbinom n0,\\dots,\\dbinom nn$, the coefficients of $(a+b)^n$. Each entry is the sum of the two above it, and row $n$ sums to $2^n$. The chance of exactly $k$ successes in $n$ tries is $\\dbinom nk p^k(1-p)^{n-k}$."
+ },
+ {
+  "code": "symc",
+  "n": "Counting with symmetry: rotations and reflections",
+  "c": "Combinatorics",
+  "l": 4,
+  "tip": "When turning or flipping makes two arrangements the same, fix one piece in place to remove rotations. For colorings, average the number of arrangements each symmetry leaves unchanged (Burnside's lemma)."
+ },
+ {
+  "code": "simp",
+  "n": "Simplifying algebraic expressions",
+  "c": "Algebra",
+  "l": 1,
+  "tip": "Combine like terms, factor out what is common, and cancel only factors, never terms. Simplify before you substitute numbers."
+ }
+]
