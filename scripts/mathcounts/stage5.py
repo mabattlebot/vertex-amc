@@ -14,6 +14,16 @@ TOPICS=[
  ('Rates, Ratios & Percents',r'percent|%|ratio|\brate\b|speed|mph|miles per|per hour|per minute|proportion|cost|price|discount|interest|\$|cents|dollars|sale|tax|profit|wage|earn'),
  ('Algebra',r'equation|solve|\bx\b|\by\b|variable|function|f\s*\(|sequence|slope|linear|system|expression|inequalit|quadratic|polynomial|exponent|sum of the solutions|value of [a-z]\b|operation|define'),
 ]
+# Reviewed topics live in data/classification.txt (concept codes from data/concepts.json); the keyword
+# rules below are only a fallback for problems that have not been classified yet.
+ROOT=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','..')
+CON={c['code']:c for c in json.load(open(os.path.join(ROOT,'data','concepts.json'),encoding='utf-8'))}
+CLS={}
+for line in open(os.path.join(ROOT,'data','classification.txt'),encoding='utf-8'):
+  line=line.strip()
+  if line and not line.startswith('#'): w=line.split(); CLS[w[0]]=list(dict.fromkeys(w[1:]))
+UNCLASSIFIED=[]
+
 def topic_of(t):
   sc={}
   for name,rx in TOPICS: sc[name]=len(re.findall(rx,t,re.I))
@@ -50,8 +60,11 @@ def norm_answer(a,text,ocr):
 res=[]; n_ans=n_ok=0
 for p in P:
   a=A.get(p['id'])
-  t,tags=topic_of(p['text'])
-  q=dict(id=p['id'],year=p['year'],comp=p['comp'],round=p['round'],number=p['number'],d=difficulty(p),topic=t,tags=tags,
+  if p['id'] in CLS:
+    cs=CLS[p['id']]; t=CON[cs[0]]['n']; cat=CON[cs[0]]['c']; tags=[CON[c]['n'] for c in cs]
+  else:
+    t,tags=topic_of(p['text']); cat=t; UNCLASSIFIED.append(p['id'])
+  q=dict(id=p['id'],year=p['year'],comp=p['comp'],round=p['round'],number=p['number'],d=difficulty(p),topic=t,cat=cat,tags=tags,
          text=p['text'],unit=p['unit'],w=p['w'],h=p['h'])
   if p['ocr']: q['ocr']=1
   if a:
@@ -65,4 +78,5 @@ for p in P:
 json.dump(res,open(os.path.join(DEST,'problems.json'),'w',encoding='utf-8'),ensure_ascii=False,separators=(',',':'))
 from collections import Counter
 print(len(res),'problems',n_ans,'with answers',n_ok,'auto-graded',sum(1 for q in res if q.get('ak')),'answer images')
-print(Counter(q['topic'] for q in res)); print(Counter(q['d'] for q in res)); print(Counter((q['year'],q['comp']) for q in res if not q.get('ak')))
+if UNCLASSIFIED: print(len(UNCLASSIFIED),'problems are not in data/classification.txt yet:',' '.join(UNCLASSIFIED[:30]))
+print(Counter(q['cat'] for q in res)); print(Counter(q['d'] for q in res)); print(Counter((q['year'],q['comp']) for q in res if not q.get('ak')))
