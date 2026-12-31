@@ -42,8 +42,8 @@ textarea,input[type=text],select{width:100%;font:inherit;color:var(--ink);backgr
 .tabs{display:flex;gap:8px;flex-wrap:wrap}.tabs button{font:500 13.5px var(--body);padding:8px 14px;border-radius:99px;border:1px solid var(--bd);background:var(--sf);color:var(--t2);cursor:pointer}.tabs button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .slow{border-top:4px solid var(--no)}.fast{border-top:4px solid var(--ok)}ol{margin:.4em 0;padding-left:1.3em}li{margin:.3em 0}
 @media (max-width:900px){.app{grid-template-columns:minmax(0,1fr)}.side{position:fixed;top:auto;bottom:0;left:0;right:0;height:auto;flex-direction:row;justify-content:space-around;padding:6px max(8px,env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) max(8px,env(safe-area-inset-left,0px));border-right:0;border-top:1px solid var(--bd);z-index:5}.logo{display:none}.side a{font-size:12px;padding:8px 6px;text-align:center}main{padding-block:20px 120px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}.g2,.g3,.g4,.two{grid-template-columns:minmax(0,1fr)}h1{font-size:25px}.ptext{font-size:17px}}
-/* phones: seven section links; let the bar scroll sideways instead of spilling off the screen */
-@media (max-width:520px){.side{justify-content:flex-start;overflow-x:auto;gap:1px;scrollbar-width:none}.side::-webkit-scrollbar{display:none}.side a{flex:none;padding:8px 3px;font-size:11.5px}}
+/* phones and small tablets: let the bar of section links scroll sideways instead of spilling off the screen */
+@media (max-width:640px){.side{justify-content:flex-start;overflow-x:auto;gap:1px;scrollbar-width:none}.side::-webkit-scrollbar{display:none}.side a{flex:none;padding:8px 3px;font-size:11.5px}}
 /* Problem lesson styles */
 .pl-progress{display:flex;gap:8px;margin-bottom:12px;align-items:center}.pl-dot{width:28px;height:6px;border-radius:9px;background:var(--sub)}.pl-dot.done{background:var(--ok)}.pl-dot.active{background:var(--br);box-shadow:0 0 0 2px var(--brs)}
 .pl-chat{max-height:420px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding:4px 2px;scroll-behavior:smooth}
@@ -72,7 +72,7 @@ details.sw>summary{cursor:pointer;font-weight:600;padding:8px 0}details.sw>summa
 @media (prefers-reduced-motion:no-preference){.pz.on>.pzb{transition:filter .15s}}
 </style>
 <div class="app"><nav class="side" aria-label="Sections"><div class="logo"><i>V</i>Vertex</div>
-<a href="#dashboard" data-r="dashboard">Dashboard</a><a href="#activity" data-r="activity">Activity</a><a href="#concepts" data-r="concepts">Learn</a><a href="#trainer" data-r="trainer">Trainer</a><a href="#lessons" data-r="lessons">Speed</a><a href="#library" data-r="library">Library</a><a href="#mathcounts" data-r="mathcounts" class="mc-nav">MathCounts</a><a href="#profile" data-r="profile" id="navProfile" class="pf-nav">Sign in</a></nav>
+<a href="#dashboard" data-r="dashboard">Dashboard</a><a href="#activity" data-r="activity">Activity</a><a href="#concepts" data-r="concepts">Learn</a><a href="#book" data-r="book">Concepts</a><a href="#trainer" data-r="trainer">Trainer</a><a href="#lessons" data-r="lessons">Speed</a><a href="#library" data-r="library">Library</a><a href="#mathcounts" data-r="mathcounts" class="mc-nav">MathCounts</a><a href="#profile" data-r="profile" id="navProfile" class="pf-nav">Sign in</a></nav>
 <main id="main"></main></div>
 <script src="config.js"></script>
 <script>
@@ -3037,7 +3037,7 @@ const num=v=>{v=String(v).trim().replace(/,/g,'');if(/^-?\d+(\.\d+)?\/\d+(\.\d+)
  solved/correct/fast/time/topics are totals worked out from the ledger, plus S.base (totals saved before the ledger existed).
  S.cm is the Learn position (S.cm.at = when it last changed; S.cm.saved = concepts left part-way).
  S.live is what was on screen (current questions, topic sets, speed lessons) so a refresh or another device resumes there. */
-const blankState=()=>({solved:0,correct:0,fast:0,time:0,ad:2,topics:{},seen:{},speed:{},rec:{},base:{solved:0,correct:0,fast:0,time:0,topics:{}},cm:{}});
+const blankState=()=>({solved:0,correct:0,fast:0,time:0,ad:2,topics:{},seen:{},speed:{},rec:{},base:{solved:0,correct:0,fast:0,time:0,topics:{}},cm:{},cb:{cur:'',at:0,c:{}}});
 let S=blankState();
 try{const r=localStorage.getItem('vertex-v3');if(r)S=Object.assign(blankState(),upgrade(JSON.parse(r)))}catch(e){}
 const cmBlank=()=>({done:{},cur:null,stage:'intro',step:0,li:0,pq:[],pi:0,miss:0,saved:{},at:0});
@@ -3070,7 +3070,12 @@ function fixState(){const s=S.cm;if(!s.done||typeof s.done!='object')s.done={};
  if(!S.speed||typeof S.speed!='object')S.speed={};for(const k of Object.keys(S.speed))if(!SP[k])delete S.speed[k];
  for(const k of ['topics','seen'])if(!S[k]||typeof S[k]!='object')S[k]={};
  for(const k of Object.keys(S.rec))if(!Array.isArray(S.rec[k]))delete S.rec[k];
- if(!(S.ad>=1&&S.ad<=5))S.ad=2;recompute(S)}
+ if(!(S.ad>=1&&S.ad<=5))S.ad=2;S.cb=cbClean(S.cb);recompute(S)}
+// Progress in the Concepts tab (concepts.js explains the fields).
+function cbClean(b){const ob=o=>o&&typeof o=='object'&&!Array.isArray(o),o={cur:'',at:0,c:{}};if(!ob(b))return o;o.cur=String(b.cur||'');o.at=+b.at||0;
+ if(ob(b.c))for(const[k,r] of Object.entries(b.c))if(ob(r)){const p={};if(ob(r.p))for(const[i,x] of Object.entries(r.p))if(Array.isArray(x))p[i]=[x[0]==1?1:x[0]==2?2:0,+x[1]||0,x[2]?1:0,String(x[3]??'').slice(0,60)];
+  o.c[k]={s:Math.max(0,Math.min(3,r.s|0)),x:Math.max(0,r.x|0),i:Math.max(0,r.i|0),p,at:+r.at||0}}
+ return o}
 fixState();
 /* Combine two copies of the progress (this browser's and the account's, or two devices').
    a wins ties. Answers: every problem keeps its earliest answer. Solved beats missed. Best speed times win.
@@ -3089,6 +3094,10 @@ function mergeState(a,b){a=upgrade(JSON.parse(JSON.stringify(a||{})));b=upgrade(
   for(const k of ['cur','stage','step','li','pq','pi','miss','at'])ca[k]=cb[k]}
  if(ca.cur)delete ca.saved[ca.cur];for(const k of Object.keys(ca.done))delete ca.saved[k];
  if((+b.adAt||0)>(+m.adAt||0)){m.ad=b.ad;m.adAt=b.adAt}
+ m.cb=cbClean(m.cb);const bb=cbClean(b.cb),cr=v=>v==1?2:v==2?1:0; // Concepts: the newer copy says where the student is; a solved problem stays solved
+ for(const[k,r] of Object.entries(bb.c)){const x=m.cb.c[k];if(!x){m.cb.c[k]=r;continue}const[n,o]=r.at>x.at?[r,x]:[x,r];
+  for(const[i,v] of Object.entries(o.p)){const w=n.p[i];if(!w||cr(v[0])>cr(w[0]))n.p[i]=v;else{w[1]=Math.max(w[1],v[1]);w[2]=w[2]||v[2]}}m.cb.c[k]=n}
+ if(bb.at>m.cb.at){m.cb.cur=bb.cur;m.cb.at=bb.at}
  if(((b.live&&+b.live.at)||0)>((m.live&&+m.live.at)||0))m.live=b.live;
  return recompute(m)}
 window.vertexMerge=mergeState;
@@ -3257,6 +3266,7 @@ function setCoach(mode){CO={mode,chat:[],turns:[],reveal:false,ctx:'',quick:[],q
 // The tutor belongs to the question on screen: a question restored after a refresh or another page gets its own tutor; the same question keeps its chat.
 function coachFor(q){if(!q||(CO.mode=='problem'&&CO.q===q))return;setCoach('problem');CO.reveal=q.phase!='solve';setCoachCtx()}
 function setCoachCtx(){if(/^mc/.test(CO.mode||'')){if(window.mcCoachCtx)mcCoachCtx();return} // MathCounts sets its own (mathcounts.js)
+ if(CO.mode=='book'){if(window.cbCoachCtx)cbCoachCtx();return} // so does the Concepts tab (concepts.js)
  const c=S.cm.cur&&CON[S.cm.cur];
  if(CO.mode=='lesson'&&c){CO.ctx=`The student is in a lesson on "${c.name}". Key ideas: ${c.ideas.map(i=>i.t+': '+i.h).join(' | ')}. Worked example: ${c.ex.q}`;CO.quick=['Explain this idea a different way','Show me another worked example','Ask me a quick check question']}
  else if(CO.mode=='problem'&&Q){CO.ctx=probFacts(Q.p)+(CO.reveal?`\n${ansOf(Q.p)!=null?'Correct answer: ('+L5[ansOf(Q.p)]+'). ':''}${Q.p.sol?'Solution outline: '+Q.p.sol:''}\nThe student chose (${L5[Q.sel]}).`:'');CO.quick=CO.reveal?['Explain the solution step by step','Why is my answer wrong?','Teach me the idea behind this']:['Give me a hint','What kind of problem is this?','Check my first step']}
@@ -3825,7 +3835,7 @@ function practiceSet(name,ids){if(!ids.length)return;
  if(route=='trainer'){render();window.scrollTo(0,0)}else location.hash='trainer'}
 function trExit(){trStash();TR.queue=null;trPick();render()}
 const trSwitch=()=>{SV.tab='topics';location.hash='lessons'};
-function trainer(){const f=TR.queue?`<div class="ban info row"><span>Practicing <b>${esc(TR.qname)}</b>, easy to hard · problem ${TR.qi+1} of ${TR.queue.length}</span><span class="sp"></span>${Q?qTimer():''}<button class="btn sm" onclick="trSwitch()">Switch topic</button><button class="btn sm" onclick="trExit()">Exit topic practice</button></div>`:`${TR.qdone?`<div class="ban ok">You finished the set for <b>${esc(TR.qdone)}</b>. <a href="#lessons">Pick another topic</a></div>`:''}<div class="row mt">${selHTML('TR','y','Year',[['','All years'],...uniq('year').reverse().map(v=>[v,v])],'trPick();render()')}${selHTML('TR','c','Contest',[['','All contests'],...uniq('contest').map(v=>[v,v])],'trPick();render()')}${topicSel('TR','trPick();render()')}${selHTML('TR','d','Difficulty',[['adaptive','Adaptive difficulty'],...[1,2,3,4,5].map(v=>[v,'Difficulty '+v])],'trPick();render()')}<span class="sp"></span>${Q?qTimer():''}</div>`;
+function trainer(){const f=TR.queue?`<div class="ban info row"><span>Practicing <b>${esc(TR.qname)}</b>, easy to hard · problem ${TR.qi+1} of ${TR.queue.length}</span><span class="sp"></span>${Q?qTimer():''}${window.cbBackLink?cbBackLink(TR.qname):""}<button class="btn sm" onclick="trSwitch()">Switch topic</button><button class="btn sm" onclick="trExit()">Exit topic practice</button></div>`:`${TR.qdone?`<div class="ban ok">You finished the set for <b>${esc(TR.qdone)}</b>. <a href="#lessons">Pick another topic</a> ${window.cbBackLink?cbBackLink(TR.qdone):""}</div>`:''}<div class="row mt">${selHTML('TR','y','Year',[['','All years'],...uniq('year').reverse().map(v=>[v,v])],'trPick();render()')}${selHTML('TR','c','Contest',[['','All contests'],...uniq('contest').map(v=>[v,v])],'trPick();render()')}${topicSel('TR','trPick();render()')}${selHTML('TR','d','Difficulty',[['adaptive','Adaptive difficulty'],...[1,2,3,4,5].map(v=>[v,'Difficulty '+v])],'trPick();render()')}<span class="sp"></span>${Q?qTimer():''}</div>`;
  const head=`<div class="ov">Trainer</div><h1>Real AMC problems at your pace</h1><p class="t2">Target times start near 3:30 for easy problems and 7:30 for hard ones, and tighten as you get faster.</p>${f}`;
  if(!Q||!Q.tr)return head+`<div class="card mt"><p>${TR.empty?'No problems match these filters yet.':'Pick filters to begin.'}</p></div>`;
  let card=probCard();
@@ -3937,9 +3947,10 @@ function render(){document.querySelectorAll('.side a').forEach(a=>a.classList.to
  const inp=$('#askq'),draft=inp?inp.value:'',focused=inp&&document.activeElement===inp,co=CO; // keep a half-typed tutor question
  m.innerHTML=views[route]?views[route]():'';syncClocks();draw();fillImgs();chatScroll();
  const ni=$('#askq');if(ni&&draft&&CO===co){ni.value=draft;if(focused)ni.focus()}}
-function go(){const h=location.hash.slice(1),lm=/^lesson\/([A-Za-z0-9]+)$/.exec(h);
+function go(){const h=location.hash.slice(1),bm=/^book(?:\/([A-Za-z0-9-]+))?$/.exec(h),lm=/^lesson\/([A-Za-z0-9]+)$/.exec(h);
  if(lm){if(!(route=='probLesson'&&PL&&PL.p&&PL.p.id==lm[1]))plOpen(lm[1]);else render();return}
- const r=views[h]?h:'dashboard',was=route;
+ if(bm&&views.book)cbOpen(bm[1]); // #book is the list of concepts, #book/<id> one of them
+ const r=bm&&views.book?'book':views[h]?h:'dashboard',was=route;
  if(r!=='probLesson')prevRoute=r;
  route=r;
  if(r=='concepts'||r=='trainer')Q=QS[r]||null;
@@ -3960,4 +3971,5 @@ addEventListener('hashchange',go);go();
 <script src="mc-answer.js"></script>
 <script src="analytics.js"></script>
 <script src="mathcounts.js"></script>
+<script src="concepts.js"></script>
 </body></html>
